@@ -1,0 +1,23 @@
+[project]
+name = "mock-interview-mcp"
+version = "0.1.0"
+description = "Mock interview practice MCP server with an open, editable rubric"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.30,<2",
+    "pyyaml>=6",
+]
+
+[project.scripts]
+mock-interview-mcp = "mock_interview_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

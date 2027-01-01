@@ -78,7 +78,7 @@ id_generation:
       costs: "64 bits is 11 base62 chars — too long here. Leaks creation time. Needs clock sync."
       senior_signal: "Naming it is L3. REJECTING it for length is L4."
   reject_with_reason:
-    - { item: "UUID / pure random unqualified", level: L1,
+    - { item: "UUID / pure random unqualified", level: L1, kind: divergent,
         note: "Rejecting it by citing the collision rate or the length is L3." }
   encoding:
     - { item: "base62 = [0-9a-zA-Z], URL-safe", level: L2, kind: convergent }
@@ -92,7 +92,7 @@ storage_and_reads:
   - { item: "Caches expiry and permission flags alongside the URL so the redirect path
              needs no second lookup", level: L3, kind: convergent }
   - { item: "Separates the read path from the write path", level: L3, kind: convergent }
-  - { item: "Recognises read-heaviness at the START and lets it shape every later choice", level: L4,
+  - { item: "Recognises read-heaviness at the START and lets it shape every later choice", level: L4, kind: divergent,
       note: "Ignoring read skew is the published L2/L4 discriminator." }
   - { item: "Cache-aside, miss populates from DB", level: L2, kind: convergent }
   - { item: "Eviction policy, plus invalidation on delete or expiry", level: L3, kind: convergent }
@@ -101,7 +101,7 @@ storage_and_reads:
   - { item: "Separate inverted index for long->short, because indexing the long_url column
              in the main table is expensive", level: L4, kind: convergent,
       note: "Only needed if 1:1 dedup was established in scoping." }
-  - { item: "Flags the Zipfian working-set assumption as something to measure rather than assume", level: L4,
+  - { item: "Flags the Zipfian working-set assumption as something to measure rather than assume", level: L4, kind: divergent,
       note: "Three sources assert Zipf on click distributions; none cite evidence. Flagging it is above the material." }
 
 detail_probes:
