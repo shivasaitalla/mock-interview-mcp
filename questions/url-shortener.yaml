@@ -1,0 +1,164 @@
+id: url-shortener
+title: Design a URL shortener
+type: system-design
+duration_minutes: 40
+prompt: >
+  Design a URL shortening service. Users submit a long URL and get back a short
+  link; visiting the short link redirects them to the original.
+
+# The interviewer supplies these only when asked. A candidate who assumes them
+# instead of asking loses D1 credit. Public sources disagree on these numbers by
+# two orders of magnitude, which is itself the lesson: the number comes from the
+# interviewer, not from memory of a blog post.
+interviewer_facts:
+  writes_per_second: 100
+  read_write_ratio: "1000:1"
+  redirect_latency_target_ms: 100
+  availability_target: "99.99%"
+  retention: "links live indefinitely unless an expiry is set"
+  custom_aliases: "in scope"
+  analytics: "needed, not real time"
+  accounts_auth: "out of scope"
+
+scoping_questions:           # D1 — asked before designing
+  - { item: "Identifies shorten + redirect as the two core operations", level: L2, kind: convergent }
+  - { item: "Asks the read:write ratio", level: L2, kind: convergent }
+  - { item: "Asks write volume / QPS rather than assuming it", level: L2, kind: convergent }
+  - { item: "Asks how short the code must be and which charset", level: L2, kind: convergent }
+  - { item: "Asks whether custom aliases are in scope", level: L2, kind: convergent }
+  - { item: "Asks about expiry / TTL", level: L2, kind: convergent }
+  - { item: "Asks whether analytics are needed and whether real time", level: L3, kind: convergent }
+  - { item: "Asks the redirect latency target", level: L3, kind: convergent }
+  - { item: "States an availability-vs-consistency stance", level: L3, kind: divergent }
+  - { item: "Asks whether codes must be unguessable", level: L3, kind: convergent }
+  - { item: "Asks whether one long URL must map to exactly one short code", level: L4, kind: convergent,
+      note: "The question that most changes the design. Forces the inverted-index discussion." }
+
+estimation:
+  # Score on whether a calculation CHANGED A DECISION, not on whether it happened.
+  # Arithmetic that concludes only 'the system is large' scores neutral, not positive.
+  load_bearing:
+    - item: "Code length vs key-space occupancy: 62^6 at ~1B links is ~53% full and therefore
+             enumerable; 62^7 is ~0.03% full and is not. This is a SECURITY argument, not a
+             capacity one."
+      level: L3
+      kind: convergent
+      citation: "Georgiev & Shmatikov, Gone in Six Characters, arXiv:1604.02734"
+    - item: "Whether one machine suffices — e.g. a 90% cache hit rate leaves only ~120 RPS
+             reaching the database, so the database is not the bottleneck."
+      level: L3
+      kind: convergent
+  key_space:
+    - { item: "62^6 ~= 56.8 billion", kind: convergent }
+    - { item: "62^7 ~= 3.52 trillion", kind: convergent }
+    - { item: "62^8 ~= 218 trillion", kind: convergent }
+
+id_generation:
+  kind: divergent          # ALL families below are acceptable. Score the reasoning.
+  acceptable_families:
+    - name: counter + base62
+      level: L2
+      costs: "Shared counter is a coordination bottleneck. Codes are enumerable — next code guessable."
+      senior_signal: "Recognises the counter is itself a distributed-systems problem."
+    - name: counter with range handout (batching)
+      level: L4
+      costs: "Range claim must be atomic and persisted. A crashed block's unused keys are lost, which is fine."
+      senior_signal: "Per-region ranges remove the cross-region write path. Clearest staff marker on this question."
+    - name: hash + truncate + collision check
+      level: L2
+      costs: "7 base62 chars is ~42 bits; truncated MD5 collides. Every mint needs a DB existence check."
+      senior_signal: "Prices the retry loop on the write path; reaches for a Bloom filter."
+      weak_answer: "'MD5, take the first 7 characters' with no collision arithmetic."
+    - name: pre-generated key pool (KGS)
+      level: L4
+      costs: "Extra service to operate. Blocks claimed atomically, assignments persisted, standby for failover."
+      senior_signal: "Notices redirects never depend on the KGS at all, so creation degrades but reads do not."
+    - name: snowflake-style
+      level: L3
+      costs: "64 bits is 11 base62 chars — too long here. Leaks creation time. Needs clock sync."
+      senior_signal: "Naming it is L3. REJECTING it for length is L4."
+  reject_with_reason:
+    - { item: "UUID / pure random unqualified", level: L1,
+        note: "Rejecting it by citing the collision rate or the length is L3." }
+  encoding:
+    - { item: "base62 = [0-9a-zA-Z], URL-safe", level: L2, kind: convergent }
+    - { item: "base58 drops visually ambiguous characters", level: L4, kind: convergent }
+
+storage_and_reads:
+  - { item: "Picks a store whose shape matches single-key lookup, OR defends plain Postgres
+             as adequate at this write rate", level: L2, kind: divergent,
+      note: "BOTH are correct. The judge must accept either." }
+  - { item: "Schema: short_code PK, long_url, created_at, expires_at, owner_id", level: L2, kind: convergent }
+  - { item: "Caches expiry and permission flags alongside the URL so the redirect path
+             needs no second lookup", level: L3, kind: convergent }
+  - { item: "Separates the read path from the write path", level: L3, kind: convergent }
+  - { item: "Recognises read-heaviness at the START and lets it shape every later choice", level: L4,
+      note: "Ignoring read skew is the published L2/L4 discriminator." }
+  - { item: "Cache-aside, miss populates from DB", level: L2, kind: convergent }
+  - { item: "Eviction policy, plus invalidation on delete or expiry", level: L3, kind: convergent }
+  - { item: "Negative caching or Bloom filter to serve 404s without touching the DB", level: L4, kind: divergent }
+  - { item: "Gradual traffic restore after cache loss so the DB is not stampeded", level: L4, kind: convergent }
+  - { item: "Separate inverted index for long->short, because indexing the long_url column
+             in the main table is expensive", level: L4, kind: convergent,
+      note: "Only needed if 1:1 dedup was established in scoping." }
+  - { item: "Flags the Zipfian working-set assumption as something to measure rather than assume", level: L4,
+      note: "Three sources assert Zipf on click distributions; none cite evidence. Flagging it is above the material." }
+
+detail_probes:
+  - probe: "301 vs 302"
+    kind: divergent
+    note: "The most reliably asked detail and the cleanest rubric test. EITHER code is correct WITH reasoning."
+    acceptable:
+      - "302: every click transits the service, analytics work, higher load."
+      - "301: browser caches, lower load, better SEO, but analytics die."
+      - "301 with cache-control: public so CDNs rather than browsers cache it, preserving analytics at the edge."
+    weak_answer: "Naming a code with no trade-off."
+    trap: "Choosing 301 for load and not noticing analytics just broke."
+    levels: { L2: "explains 302 when prompted", L3: "unprompted trade-off", L4: "knows where in the chain caching happens" }
+  - probe: "Custom alias collisions"
+    level: L3
+    kind: divergent
+    acceptable:
+      - "Make aliases 8-16 chars so they are length-disjoint from 7-char generated codes and cannot collide at all."
+      - "Uniqueness check returning 409, plus a reserved-word list."
+  - probe: "Expiry and cleanup"
+    level: L3
+    kind: divergent
+    acceptable: ["Lazy delete: 410 at redirect, schedule removal.", "Background sweeper.", "Both."]
+    staff_signal: "Distinguishes 410 Gone from 404. Keeps a retired-key record so cleaned-up codes are
+                   never reissued — reissuing silently reroutes old traffic to a new destination."
+  - probe: "Rate limiting"
+    level: L3
+    kind: convergent
+    expected: "Per-account for creation, per-IP for anonymous creation and for redirects, enforced at the gateway."
+  - probe: "Malicious URL screening"
+    level: L4
+    kind: divergent
+    expected: "Background classifier screening destinations AFTER creation, off the redirect path. Flags on the
+               record; positives trigger a warning page or review, not silent deletion."
+    staff_signal: "Knows it is a batch-and-cache problem, not a synchronous per-redirect call."
+  - probe: "Analytics pipeline"
+    level: L3
+    kind: convergent
+    expected: "Publish a click event to a log off the response path; batch consumers; separate analytics store."
+    staff_signal: "States the consistency cost — a crash after responding but before publishing loses a click."
+  - probe: "Idempotency"
+    level: L4
+    kind: divergent
+    note: "Three different things; conflating them is itself a signal. (a) global dedup one-URL-one-code,
+           needing the inverted index plus a lock under concurrency; (b) request retry-safety via an
+           Idempotency-Key header; (c) free dedup as a side effect of deterministic hashing."
+    above_the_material: "Naming that strict 1:1 conflicts with per-user analytics and per-user expiry
+                         on the same destination. Unresolved in every published source."
+
+failure_modes:
+  - { item: "Arithmetic theatre — QPS and storage computed only to conclude 'it's a lot'", dimension: D2 }
+  - { item: "Hand-waving the ID generator", dimension: D4 }
+  - { item: "Ignoring read-heavy skew", dimension: D2 }
+  - { item: "Treating it as CRUD — one service doing create, redirect, analytics and cleanup inline", dimension: D3 }
+  - { item: "Synchronous analytics in the redirect path", dimension: D3 }
+  - { item: "Premature sharding — sharding at low write rates inverts benchmark-profile-fix", dimension: D5 }
+  - { item: "Inventing scale nobody asked for", dimension: D1 }
+  - { item: "Shipping a predictable incrementing code, or assuming an unguessable code IS access control", dimension: D6 }
+  - { item: "Reissuing retired keys after cleanup", dimension: D6 }
+  - { item: "Jumping to implementation detail before the high-level design", dimension: D2 }
