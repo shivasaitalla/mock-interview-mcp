@@ -1,0 +1,634 @@
+{
+  "question_id": "url-shortener",
+  "expected_level": "L3",
+  "turns": [
+    {
+      "role": "interviewer",
+      "text": "Design a URL shortening service. Users submit a long URL and get back a short link; visiting the short link redirects them to the original.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Before designing: the core operations are shorten and redirect. What's the write rate and the read:write ratio? Are custom aliases and expiry in scope, and are analytics needed in real time? Is there a redirect latency target? Must codes be unguessable, and must one long URL always map to one code?",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "100 writes per second, 1000:1 reads to writes, p99 redirect under 100 ms, 99.99% available. Custom aliases and expiry are in scope, analytics needed but not real time. Codes should not be guessable. No one-to-one needed.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Then this is read-heavy, so I'll design around the redirect path and defer analytics. I'll favour availability over consistency for redirects. At a billion links 62^6 would be about 53% full and enumerable, while 62^7 is about 0.03% full, so I'll use seven base62 characters.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "Go ahead with the design.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Writes go API to an ID allocator to the store; reads go redirect service to cache to store, so the read path is separate from the write path. The table is short_code primary key, long_url, created_at, expires_at, owner_id, and I cache expiry with the URL so a redirect needs one lookup. Cache-aside: a miss reads the store and fills the cache. Only the roughly 10% of reads that miss reach the database, so the database is not the bottleneck and one Postgres primary is adequate at this write rate; a key-value store would also work but buys nothing yet.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "How do you generate the codes?",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Each server claims a range of counter values atomically and base62-encodes them, so there is no per-write coordination. The cost is that codes are sequential within a range, so I'd permute them with a keyed bijection to keep them unguessable. Hash-and-truncate is the alternative, but seven characters is about 42 bits and every mint needs a collision check.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "301 or 302?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "302, because every click must reach us for analytics; the cost is more load, which the cache absorbs. 301 would cut load but browsers would cache it and analytics would die.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "What breaks first as you grow?",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "The cache. If it's lost the database gets stampeded, so I'd restore traffic gradually. Eviction is LRU with invalidation on delete or expiry, and I'd negative-cache unknown codes so 404s skip the database. Rate limiting sits at the gateway: per account for creation, per IP for anonymous users and redirects.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "What about expired links?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "Lazy delete: return 410 Gone at redirect and schedule removal, plus a sweeper. I'd keep a retired-key record so a cleaned-up code is never reissued.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "Isn't a key-value store the safer choice?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "It would be if writes grew a hundredfold; at 100 writes per second Postgres is simpler to run, so I'd hold my choice and revisit if write volume changed. Shall I go deeper on analytics?",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "Briefly.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Redirects publish a click event to a log off the response path and consumers batch it into a separate analytics store. A crash after responding but before publishing loses a click, which is acceptable here.",
+      "is_probe": false
+    }
+  ],
+  "verdicts": [
+    {
+      "dimension": "D1",
+      "level": "L3",
+      "evidence": [
+        {
+          "turn_index": 1,
+          "quote": "Is there a redirect latency target?"
+        },
+        {
+          "turn_index": 3,
+          "quote": "defer analytics"
+        }
+      ],
+      "rationale": "Separates functional from quality requirements, asks for the latency target and scopes analytics out.",
+      "items": [
+        {
+          "item_id": "scoping_questions.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "the core operations are shorten and redirect"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Names both core operations."
+        },
+        {
+          "item_id": "scoping_questions.2",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "the read:write ratio"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks the ratio."
+        },
+        {
+          "item_id": "scoping_questions.3",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "What's the write rate"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks the write rate."
+        },
+        {
+          "item_id": "scoping_questions.4",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.5",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "Are custom aliases and expiry in scope"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks about custom aliases."
+        },
+        {
+          "item_id": "scoping_questions.6",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "Are custom aliases and expiry in scope"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks about expiry."
+        },
+        {
+          "item_id": "scoping_questions.7",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "are analytics needed in real time?"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks whether analytics are real time."
+        },
+        {
+          "item_id": "scoping_questions.8",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "Is there a redirect latency target?"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks the latency target."
+        },
+        {
+          "item_id": "scoping_questions.9",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 3,
+              "quote": "favour availability over consistency for redirects"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "Favouring consistency so a new link resolves everywhere at once, with a reason, would score equally.",
+          "rationale": "States a stance for the redirect path."
+        },
+        {
+          "item_id": "scoping_questions.10",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "Must codes be unguessable"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks about guessability."
+        },
+        {
+          "item_id": "scoping_questions.11",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "must one long URL always map to one code?"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks the one-to-one question."
+        }
+      ]
+    },
+    {
+      "dimension": "D2",
+      "level": "L3",
+      "evidence": [
+        {
+          "turn_index": 3,
+          "quote": "so I'll design around the redirect path and defer analytics"
+        }
+      ],
+      "rationale": "Drives: states what it will cover and what it defers, and why.",
+      "items": [
+        {
+          "item_id": "estimation.load-bearing-1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 3,
+              "quote": "62^6 would be about 53% full and enumerable"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Occupancy arithmetic decides the code length for guessability."
+        },
+        {
+          "item_id": "estimation.load-bearing-2",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "the database is not the bottleneck"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Cache miss rate shows one database suffices."
+        },
+        {
+          "item_id": "storage_and_reads.5",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 3,
+              "quote": "Then this is read-heavy, so I'll design around the redirect path"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "Designing the write path first but sizing the read path before committing would score equally.",
+          "rationale": "Read skew named at the start and used to shape the design."
+        },
+        {
+          "item_id": "storage_and_reads.11",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D3",
+      "level": "L3",
+      "evidence": [
+        {
+          "turn_index": 5,
+          "quote": "so the read path is separate from the write path"
+        }
+      ],
+      "rationale": "Both request paths traced end to end with clean separation of concerns.",
+      "items": [
+        {
+          "item_id": "storage_and_reads.2",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "short_code primary key, long_url, created_at, expires_at, owner_id"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Full schema."
+        },
+        {
+          "item_id": "storage_and_reads.3",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "I cache expiry with the URL so a redirect needs one lookup"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Expiry cached with the URL."
+        },
+        {
+          "item_id": "storage_and_reads.4",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "so the read path is separate from the write path"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Separate read and write paths."
+        },
+        {
+          "item_id": "detail_probes.6",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 17,
+              "quote": "publish a click event to a log off the response path"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Async click log, batch consumers, separate store, and the lost-click cost."
+        }
+      ]
+    },
+    {
+      "dimension": "D4",
+      "level": "L3",
+      "evidence": [
+        {
+          "turn_index": 7,
+          "quote": "Hash-and-truncate is the alternative, but seven characters is about 42 bits"
+        }
+      ],
+      "rationale": "Compares two ID schemes at mechanism level without being asked.",
+      "items": [
+        {
+          "item_id": "estimation.key-space-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.key-space-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.key-space-3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "id_generation.encoding-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "id_generation.encoding-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.6",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "a miss reads the store and fills the cache"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Cache-aside."
+        },
+        {
+          "item_id": "storage_and_reads.10",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D5",
+      "level": "L4",
+      "evidence": [
+        {
+          "turn_index": 7,
+          "quote": "The cost is that codes are sequential within a range"
+        },
+        {
+          "turn_index": 15,
+          "quote": "revisit if write volume changed"
+        }
+      ],
+      "rationale": "Names the cost of each choice unprompted and says what would make the store choice flip.",
+      "items": [
+        {
+          "item_id": "id_generation.reject-with-reason-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "one Postgres primary is adequate at this write rate"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "A key-value store chosen for its single-key lookup shape would score equally.",
+          "rationale": "Defends plain Postgres for the write rate."
+        },
+        {
+          "item_id": "detail_probes.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 9,
+              "quote": "302, because every click must reach us for analytics"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "301 with cache-control: public, so CDNs cache and analytics survive at the edge, would score equally.",
+          "rationale": "302 with its load cost and why 301 breaks analytics."
+        },
+        {
+          "item_id": "id_generation.families",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 7,
+              "quote": "Each server claims a range of counter values atomically"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "A pre-generated key pool with atomic block claims would score equally.",
+          "rationale": "Range handout, costed."
+        }
+      ]
+    },
+    {
+      "dimension": "D6",
+      "level": "L3",
+      "evidence": [
+        {
+          "turn_index": 11,
+          "quote": "If it's lost the database gets stampeded"
+        }
+      ],
+      "rationale": "Names the first bottleneck and what to do about it; abuse screening never comes up.",
+      "items": [
+        {
+          "item_id": "storage_and_reads.7",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 11,
+              "quote": "Eviction is LRU with invalidation on delete or expiry"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Eviction plus invalidation."
+        },
+        {
+          "item_id": "storage_and_reads.8",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 11,
+              "quote": "negative-cache unknown codes so 404s skip the database"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "A Bloom filter in front of the store would score equally.",
+          "rationale": "Negative caching."
+        },
+        {
+          "item_id": "storage_and_reads.9",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 11,
+              "quote": "so I'd restore traffic gradually"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Gradual restore after cache loss."
+        },
+        {
+          "item_id": "detail_probes.3",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 13,
+              "quote": "return 410 Gone at redirect and schedule removal"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "A background sweeper alone would score equally.",
+          "rationale": "Lazy delete with 410 and a retired-key record."
+        },
+        {
+          "item_id": "detail_probes.4",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 11,
+              "quote": "per account for creation, per IP for anonymous users and redirects"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Matches the expected limits."
+        },
+        {
+          "item_id": "detail_probes.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D7",
+      "level": "L4",
+      "evidence": [
+        {
+          "turn_index": 15,
+          "quote": "so I'd hold my choice and revisit if write volume changed"
+        },
+        {
+          "turn_index": 15,
+          "quote": "Shall I go deeper on analytics?"
+        }
+      ],
+      "rationale": "Holds a position under pushback with a reason and checks in before a deep dive.",
+      "items": []
+    }
+  ]
+}

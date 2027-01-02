@@ -70,7 +70,7 @@ def test_real_question_checklist_and_view(checkout_root):
     assert list(view) == ["prompt", "duration_minutes", "interviewer_facts", "checklist", "probes"]
     assert view["duration_minutes"] == 40
     assert view["interviewer_facts"] == facts
-    assert view["checklist"] == [r.model_dump() for r in rows]
+    assert view["checklist"] == [r.model_dump(exclude={"dimension"}) for r in rows]
     assert view["checklist"][0] == {
         "id": "scoping_questions.1",
         "item": "Identifies shorten + redirect as the two core operations",
@@ -88,6 +88,27 @@ def test_real_question_checklist_and_view(checkout_root):
     ]
 
 
+DIMENSIONS = (
+    {f"scoping_questions.{i}": "D1" for i in range(1, 12)}
+    | {f"estimation.load-bearing-{i}": "D2" for i in range(1, 3)}
+    | {f"estimation.key-space-{i}": "D4" for i in range(1, 4)}
+    | {"id_generation.reject-with-reason-1": "D5"}
+    | {f"id_generation.encoding-{i}": "D4" for i in range(1, 3)}
+    | {f"storage_and_reads.{i}": d for i, d in enumerate("D5 D3 D3 D3 D2 D4 D6 D6 D6 D4 D2".split(), 1)}
+    | {f"detail_probes.{i}": d for i, d in enumerate("D5 D4 D6 D6 D6 D3 D4".split(), 1)}
+)
+
+
+def test_real_question_dimension_mapping(checkout_root):
+    q = load_question("url-shortener")
+    rows = q.checklist()
+    assert len(DIMENSIONS) == 37
+    assert {r.id: r.dimension for r in rows} == DIMENSIONS
+    assert [r.id for r in rows] == list(DIMENSIONS)
+    assert q.id_generation.dimension == "D5"
+    assert all(row.keys() == {"id", "item", "level", "kind"} for row in q.interviewer_view()["checklist"])
+
+
 def test_question_errors_name_path(tmp_root):
     def bad(mutate):
         data = real_data()
@@ -101,6 +122,11 @@ def test_question_errors_name_path(tmp_root):
         "level": (bad(lambda d: d["scoping_questions"][0].update(level="L5")), "scoping_questions.0.level"),
         "kind": (bad(lambda d: d["id_generation"]["encoding"][1].pop("kind")), "id_generation.encoding.1.kind"),
         "probe-level": (bad(lambda d: d["detail_probes"][0].pop("levels")), "detail_probes.0"),
+        "bad-dimension": (
+            bad(lambda d: d["storage_and_reads"][2].update(dimension="D8")), "storage_and_reads.2.dimension"
+        ),
+        "no-dimension": (bad(lambda d: d["detail_probes"][3].pop("dimension")), "detail_probes.3.dimension"),
+        "no-family-dimension": (bad(lambda d: d["id_generation"].pop("dimension")), "id_generation.dimension"),
     }
     for case, (content, where) in cases.items():
         write_question(tmp_root, "url-shortener", content)

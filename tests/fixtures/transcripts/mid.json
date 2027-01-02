@@ -1,0 +1,526 @@
+{
+  "question_id": "url-shortener",
+  "expected_level": "L2",
+  "turns": [
+    {
+      "role": "interviewer",
+      "text": "Design a URL shortening service. Users submit a long URL and get back a short link; visiting the short link redirects them to the original.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "So users shorten a URL and then get redirected with the short link. How many URLs per second are we creating?",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "About 100 writes per second.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Okay. I'll have an API service that writes to a database and a redirect service that reads from it, with a cache in front of the database.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "What is in the database?",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "A table with short_code as the primary key, the long_url, and created_at. On a redirect we check the cache, and on a miss read the database and fill the cache.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "How do you generate the short code?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "Take an auto-increment counter and base62 encode it, so digits plus lower and upper case letters, which are URL safe.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "Any downside to that?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "The counter is one shared thing, so it could become a bottleneck, and the codes are guessable because they go in order.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "301 or 302?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "302, so every click comes through us and we can count it. 301 would be cached by the browser.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "How would you monitor and scale this?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "I'd add metrics on latency and errors, and add more redirect servers behind a load balancer when traffic grows.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "Anything else?",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "I think that covers it.",
+      "is_probe": false
+    }
+  ],
+  "verdicts": [
+    {
+      "dimension": "D1",
+      "level": "L2",
+      "evidence": [
+        {
+          "turn_index": 1,
+          "quote": "How many URLs per second are we creating?"
+        }
+      ],
+      "rationale": "Asks one functional question and the write rate, then designs; quality targets never come up.",
+      "items": [
+        {
+          "item_id": "scoping_questions.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "users shorten a URL and then get redirected"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Names shorten and redirect as the two operations."
+        },
+        {
+          "item_id": "scoping_questions.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.3",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "How many URLs per second are we creating?"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Asks the write rate instead of assuming it."
+        },
+        {
+          "item_id": "scoping_questions.4",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.6",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.8",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.9",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.10",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.11",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D2",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 15,
+          "quote": "I think that covers it."
+        }
+      ],
+      "rationale": "After the first sketch every topic comes from the interviewer, and the candidate stops when asked for more.",
+      "items": [
+        {
+          "item_id": "estimation.load-bearing-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.load-bearing-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.11",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D3",
+      "level": "L2",
+      "evidence": [
+        {
+          "turn_index": 3,
+          "quote": "an API service that writes to a database and a redirect service that reads from it"
+        }
+      ],
+      "rationale": "A request can be traced for shorten and redirect; no analytics or expiry path.",
+      "items": [
+        {
+          "item_id": "storage_and_reads.2",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "short_code as the primary key, the long_url, and created_at"
+            }
+          ],
+          "correct": false,
+          "alternative_considered": null,
+          "rationale": "Keys on short_code but omits expires_at and owner_id."
+        },
+        {
+          "item_id": "storage_and_reads.3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.4",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 3,
+              "quote": "an API service that writes to a database and a redirect service that reads from it"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Writes and reads go through separate services."
+        },
+        {
+          "item_id": "detail_probes.6",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D4",
+      "level": "L2",
+      "evidence": [
+        {
+          "turn_index": 7,
+          "quote": "base62 encode it, so digits plus lower and upper case letters"
+        }
+      ],
+      "rationale": "One approach per problem, explained correctly; no second approach compared.",
+      "items": [
+        {
+          "item_id": "estimation.key-space-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.key-space-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.key-space-3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "id_generation.encoding-1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 7,
+              "quote": "digits plus lower and upper case letters, which are URL safe"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "States the base62 alphabet and that it is URL-safe."
+        },
+        {
+          "item_id": "id_generation.encoding-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.6",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 5,
+              "quote": "on a miss read the database and fill the cache"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": null,
+          "rationale": "Cache-aside with the miss populating from the database."
+        },
+        {
+          "item_id": "storage_and_reads.10",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D5",
+      "level": "L2",
+      "evidence": [
+        {
+          "turn_index": 9,
+          "quote": "it could become a bottleneck, and the codes are guessable"
+        }
+      ],
+      "rationale": "Names the counter's costs only after the interviewer asks for a downside.",
+      "items": [
+        {
+          "item_id": "id_generation.reject-with-reason-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 11,
+              "quote": "302, so every click comes through us and we can count it"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "301 with cache-control: public, so CDNs cache it and analytics survive at the edge, would score equally.",
+          "rationale": "Picks 302 for analytics and notes that 301 is browser-cached."
+        },
+        {
+          "item_id": "id_generation.families",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 7,
+              "quote": "auto-increment counter and base62 encode it"
+            },
+            {
+              "turn_index": 9,
+              "quote": "The counter is one shared thing, so it could become a bottleneck"
+            }
+          ],
+          "correct": true,
+          "alternative_considered": "Hash + truncate with a collision check would score equally.",
+          "rationale": "Counter + base62 with both listed costs, supplied under probing."
+        }
+      ]
+    },
+    {
+      "dimension": "D6",
+      "level": "L2",
+      "evidence": [
+        {
+          "turn_index": 13,
+          "quote": "add more redirect servers behind a load balancer when traffic grows"
+        }
+      ],
+      "rationale": "Mentions monitoring and horizontal scaling only when asked; no failure modes.",
+      "items": [
+        {
+          "item_id": "storage_and_reads.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.8",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.9",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.4",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D7",
+      "level": "L2",
+      "evidence": [
+        {
+          "turn_index": 11,
+          "quote": "302, so every click comes through us and we can count it"
+        }
+      ],
+      "rationale": "Answers each question clearly and directly; never checks in or steers.",
+      "items": []
+    }
+  ]
+}

@@ -9,6 +9,7 @@ from .paths import content_root
 
 Level = Literal["L1", "L2", "L3", "L4"]
 Kind = Literal["convergent", "divergent"]
+Dimension = Literal["D1", "D2", "D3", "D4", "D5", "D6", "D7"]
 NonEmpty = Annotated[str, Field(min_length=1)]
 
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -23,12 +24,15 @@ class ChecklistItem(BaseModel):
     item: str
     level: Level | None
     kind: Kind
+    # Internal: persisted with the session for grading, never shown by interviewer_view.
+    dimension: Dimension | None = None
 
 
 class KeyItem(BaseModel):
     item: NonEmpty
     level: Level | None = None
     kind: Kind
+    dimension: Dimension
     note: str | None = None
     citation: str | None = None
 
@@ -48,6 +52,7 @@ class AcceptableFamily(BaseModel):
 
 class IdGeneration(BaseModel):
     kind: Kind
+    dimension: Dimension
     acceptable_families: list[AcceptableFamily]
     reject_with_reason: list[KeyItem]
     encoding: list[KeyItem]
@@ -56,6 +61,7 @@ class IdGeneration(BaseModel):
 class Probe(BaseModel):
     probe: NonEmpty
     kind: Kind
+    dimension: Dimension
     level: Level | None = None
     levels: dict[Level, str] | None = None
     note: str | None = None
@@ -79,7 +85,7 @@ class Probe(BaseModel):
 
 class FailureMode(BaseModel):
     item: NonEmpty
-    dimension: Literal["D1", "D2", "D3", "D4", "D5", "D6", "D7"]
+    dimension: Dimension
 
 
 class Question(BaseModel):
@@ -106,12 +112,14 @@ class Question(BaseModel):
             ("storage_and_reads.", self.storage_and_reads),
         ]
         rows = [
-            ChecklistItem(id=f"{prefix}{i}", item=k.item, level=k.level, kind=k.kind)
+            ChecklistItem(id=f"{prefix}{i}", item=k.item, level=k.level, kind=k.kind, dimension=k.dimension)
             for prefix, items in sections
             for i, k in enumerate(items, 1)
         ]
         rows += [
-            ChecklistItem(id=f"detail_probes.{i}", item=p.probe, level=p.lowest_level, kind=p.kind)
+            ChecklistItem(
+                id=f"detail_probes.{i}", item=p.probe, level=p.lowest_level, kind=p.kind, dimension=p.dimension
+            )
             for i, p in enumerate(self.detail_probes, 1)
         ]
         return rows
@@ -121,7 +129,7 @@ class Question(BaseModel):
             "prompt": self.prompt,
             "duration_minutes": self.duration_minutes,
             "interviewer_facts": dict(self.interviewer_facts),
-            "checklist": [row.model_dump() for row in self.checklist()],
+            "checklist": [row.model_dump(exclude={"dimension"}) for row in self.checklist()],
             "probes": [p.probe for p in self.detail_probes],
         }
 

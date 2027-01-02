@@ -1,20 +1,26 @@
 import contextlib
+import fcntl
 import os
 import re
 import tempfile
-from datetime import datetime, timezone
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from .paths import sessions_dir
-from .questions import _ID, ChecklistItem, Question
+from .questions import _ID, ChecklistItem, Dimension, Question
+from .scoring import DIMENSIONS, DimensionScore, Scorecard, ScoreError, level_estimate, validate_score
 
 Role = Literal["interviewer", "candidate"]
 
-# The id pattern alone keeps session files inside sessions/: no slashes, dots or leading hyphens.
-_SESSION_ID = re.compile(rf"{_ID.pattern}-\d{{8}}T\d{{6}}Z")
+# The id pattern alone keeps session files inside sessions/: no slashes, no leading hyphens, and the one
+# possible dot sits between fixed digits. A same-second start gets the fractional form.
+_SESSION_ID = re.compile(rf"{_ID.pattern}-\d{{8}}T\d{{6}}(?:\.\d{{6}})?Z")
+# ponytail: a collision needs the same microsecond; 100 distinct ids is far past any real burst.
+_ID_TRIES = 100
 
 
 class SessionError(ValueError):
@@ -37,6 +43,8 @@ class Session(BaseModel):
     checklist: list[ChecklistItem]
     covered_items: set[str] = set()
     turns: list[Turn] = []
+    # Absent from CR1 files, which load with no scores.
+    scores: dict[Dimension, DimensionScore] = {}
 
 
 def _now() -> datetime:
@@ -45,7 +53,9 @@ def _now() -> datetime:
 
 def session_path(session_id: str) -> Path:
     if not _SESSION_ID.fullmatch(session_id):
-        raise SessionError(f"invalid session id {session_id!r}: expected <question-id>-YYYYMMDDTHHMMSSZ")
+        raise SessionError(
+            f"invalid session id {session_id!r}: expected <question-id>-YYYYMMDDTHHMMSSZ or -YYYYMMDDTHHMMSS.ffffffZ"
+        )
     try:
         return sessions_dir() / f"{session_id}.json"
     except OSError as e:
@@ -60,10 +70,15 @@ def new_session(question: Question) -> Session:
         started_at=started,
         checklist=question.checklist(),
     )
-    # ponytail: a second start in the same second is refused, not renamed; one CLI starts one interview at a time.
     # os.link publishes the finished temp file and fails if the id exists, so no empty file is ever visible.
-    _write(session, os.link)
-    return session
+    # A taken id moves on to a fractional one; started_at keeps the true start time.
+    for k in range(_ID_TRIES):
+        try:
+            _write(session, os.link)
+            return session
+        except FileExistsError:
+            session.id = f"{question.id}-{started + timedelta(microseconds=k):%Y%m%dT%H%M%S.%fZ}"
+    raise SessionError(f"no free session id for {question.id} after {_ID_TRIES} tries; start again")
 
 
 def append_turn(session: Session, role: Role, text: str, is_probe: bool, covered_items: list[str] | None) -> Turn:
@@ -83,6 +98,64 @@ def uncovered(session: Session) -> list[str]:
     return [row.id for row in session.checklist if row.id not in session.covered_items]
 
 
+def record_score(session_id: str, dimension: Dimension, verdict: DimensionScore, replace: bool = False) -> DimensionScore:
+    """Store one dimension's checked verdict. An equal retry succeeds; a different one needs replace."""
+    if verdict.dimension != dimension:
+        raise ScoreError(f"verdict is for {verdict.dimension}, not {dimension}")
+    with edit_session(session_id) as session:
+        if session.ended_at is None:
+            raise SessionError(f"session {session_id} has not ended; call end_interview before scoring")
+        checked = validate_score(session, verdict)
+        prior = session.scores.get(dimension)
+        if prior is not None and _canonical(prior) == _canonical(checked):
+            return prior  # An equal retry, in any item order, keeps the stored verdict and file.
+        if prior is not None and not replace:
+            raise SessionError(f"{dimension} already has a different verdict; pass replace=true to overwrite it")
+        session.scores[dimension] = checked
+    return checked
+
+
+def _canonical(score: DimensionScore) -> dict:
+    # The judge may list items in any order, so compare them by id.
+    return {**score.model_dump(exclude={"items"}), "items": {i.item_id: i for i in score.items}}
+
+
+def scorecard(session: Session) -> Scorecard:
+    missing = [d for d in DIMENSIONS if d not in session.scores]
+    if missing:
+        raise SessionError(f"session {session.id} is missing scores for {', '.join(missing)}")
+    dimensions = {d: session.scores[d] for d in DIMENSIONS}
+    return Scorecard(dimensions=dimensions, level_estimate=level_estimate(Scorecard(dimensions=dimensions)))
+
+
+@contextlib.contextmanager
+def _locked(session_id: str) -> Iterator[None]:
+    # ponytail: POSIX advisory flock on a sidecar; msvcrt.locking if Windows is ever supported.
+    # The sidecar is never deleted: a writer blocked on its descriptor would lock a file nobody else sees.
+    lock = session_path(session_id).with_name(f".{session_id}.lock")
+    try:
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        raise SessionError(f"cannot lock session {session_id}: {e}") from e
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def edit_session(session_id: str) -> Iterator[Session]:
+    """Load, mutate and atomically save one session under its lock. Nothing is saved on error or no change."""
+    load(session_id)  # An unknown id fails here, before it can leave a sidecar behind.
+    with _locked(session_id):
+        session = load(session_id)
+        before = session.model_copy(deep=True)
+        yield session
+        if session != before:
+            _write(session, os.replace)
+
+
 def save(session: Session) -> None:
     _write(session, os.replace)
 
@@ -97,8 +170,8 @@ def _write(session: Session, publish) -> None:
             f.flush()
             os.fsync(f.fileno())
         publish(tmp, path)
-    except FileExistsError as e:
-        raise SessionError(f"session {session.id} already exists; start again in a second") from e
+    except FileExistsError:
+        raise  # A taken id is new_session's to retry, not an I/O failure.
     except OSError as e:
         raise SessionError(f"cannot save session {session.id}: {e}") from e
     finally:

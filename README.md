@@ -3,8 +3,7 @@
 A mock interview practice tool that runs inside **your own** agent CLI — Claude Code,
 Codex or Kiro. You bring the model; it brings the rubric.
 
-**Status: the interview loop works; scoring is not implemented yet.** `end_interview` returns the
-raw transcript. Per-dimension scoring and the HTML scorecard come later.
+**Status: the interview loop and per-dimension scoring work.** The HTML scorecard comes later.
 
 ## Install
 
@@ -20,7 +19,10 @@ checkout's absolute path (`pwd` prints it).
 
 `sessions/` must be on a filesystem that supports hard links (a normal local disk does; FAT/exFAT and some
 network mounts do not): each session file is published with `os.link`, so a duplicate session id is refused
-rather than overwritten.
+rather than overwritten. Two interviews started on the same question in the same second get distinct
+ids: the second takes a fractional-second suffix, such as `url-shortener-20270101T090000.482113Z` instead of
+`url-shortener-20270101T090000Z`. Each write also takes an advisory lock on a hidden `.<id>.lock` file
+beside the session, so seven judges recording scores at once lose none.
 
 ## Wire it into your CLI
 
@@ -50,19 +52,35 @@ So: the rubric is a file in this repo. You can read it, disagree with it, and ed
 
 ## How it works
 
-One MCP server, three tools, loaded into whichever CLI you already use:
+One MCP server, five tools, loaded into whichever CLI you already use:
 
 | Tool | Does |
 |---|---|
 | `start_interview` | Returns the interviewer brief, the rubric and the opening question |
 | `record_turn` | Appends to the transcript, returns which rubric items remain uncovered |
-| `end_interview` | Ends the session and returns the raw transcript, uncovered items and session file path. Scoring is not implemented yet |
+| `end_interview` | Ends the session and returns the raw transcript, uncovered items, session file path, the length-normalised transcript and seven judge prompts |
+| `record_score` | Checks one dimension's judge verdict against the transcript and answer key, and stores it |
+| `get_scorecard` | Returns the seven dimension scores and a level estimate with its evidence; refuses while any dimension is missing |
 
 The brief tells your CLI to disclose the question's `interviewer_facts` (scale numbers and the
 like) only when the candidate asks, as a real interviewer would. Coverage is optional: `record_turn` takes
 an optional `covered_items` list of checklist ids the candidate has addressed and never guesses coverage
 from the text. The transcript is stored raw, every turn verbatim with its role and a probe flag, so a
 later scorer can judge it fresh.
+
+### Scoring
+
+The server never calls a model. `end_interview` hands your CLI seven judge prompts, one per rubric
+dimension (D1–D7), each built fresh from the transcript, the question's answer key and the rubric.
+Your CLI runs each prompt in a **fresh subagent** with no interviewer context and passes the JSON reply
+to `record_score` with its dimension. The brief asks for this, but the server cannot check it: keeping
+the judge separate from the interviewer is your responsibility.
+
+`record_score` rejects a verdict whose quotes are not the candidate's words at the turns it cites, or whose
+answer-key items do not match the dimension. Resending an identical verdict is a no-op; a different one for
+an already scored dimension is refused unless it sets `replace: true`. `get_scorecard` names any dimension
+still missing. It gives each dimension's level, the count of items not addressed and a level estimate
+(the lower middle of the assessed levels, with the quotes behind it) — never a composite score.
 
 Voice is not our problem: pair it with [VoiceMode](https://github.com/mbailey/voicemode),
 which is already an MCP server with a blocking `converse` tool. Interviews are

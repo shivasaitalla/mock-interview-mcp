@@ -1,0 +1,462 @@
+{
+  "question_id": "url-shortener",
+  "expected_level": "L1",
+  "turns": [
+    {
+      "role": "interviewer",
+      "text": "Design a URL shortening service. Users submit a long URL and get back a short link; visiting the short link redirects them to the original.",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Okay so, basically, what I would do, and I think this is a pretty standard kind of thing that a lot of companies do, is I would just have a server, a really big server, and basically it would take the URL and it would hash it with MD5, and then we take the first seven characters, and that is the short link, and then we store it in MySQL, and MySQL is really good, it is really reliable, a lot of people use it, a lot of really big companies use it, so basically that is the design, and it is very scalable because MySQL can scale, and we can also add more servers, lots of servers, as many servers as we want really, because it is going to be a really huge system with a lot of traffic, probably millions and millions of users, maybe billions, so it needs to be really big and really scalable, and really fast too, because users do not like waiting, nobody likes waiting, so basically it has to be really, really fast and really, really scalable, and that is what this design does, basically, it is fast and it is scalable and it is reliable, which is what you want in a system like this.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "What happens if two URLs hash to the same seven characters?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "Yeah so, basically, that would not really happen very often, because MD5 is a really good hash, it is a cryptographic hash, and it is very random, so the chance is really, really small, basically, like really small, and if it did happen, which it basically would not, then we could just, you know, handle it, like we would handle it somehow, with some kind of check or something, it would be fine, MD5 is really good, a lot of people use MD5 for this kind of thing, so I think it is basically fine, it is basically a solved problem, honestly, I would not really worry about it too much, it is not really something that happens in practice, so basically we are fine on that front, and if we really needed to we could use SHA instead, which is even better than MD5, so that would basically solve it anyway, so either way it is fine.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "How does the redirect actually work?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "So the user goes to the short link and then, basically, the server looks it up and sends them to the long URL, that is basically how it works, it is pretty simple actually, it just redirects them, it is a redirect, you know, the server does the redirect, with the MySQL, and the cache, we would have a cache too, a really fast cache, so basically it is fast, and the cache makes it even faster, and the server is really fast as well, so basically everything is fast, and the user gets sent to the long URL really quickly, which is the whole point of the system, basically, so that is how the redirect works, it is basically just a lookup and then a redirect, nothing too complicated, it is a pretty simple system when you think about it, basically.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "301 or 302?",
+      "is_probe": true
+    },
+    {
+      "role": "candidate",
+      "text": "Basically I would use a redirect, either one is fine honestly, they both redirect the user, so basically it does not really matter which one, they are both redirects, so I would just pick one, probably 301, it is the normal one, I think most people use 301, so basically I would go with 301, but honestly either one would work fine, the user would not even notice the difference, they just get redirected either way, so it is basically the same thing, it is just a number really, so I would not spend too much time on that, basically.",
+      "is_probe": false
+    },
+    {
+      "role": "interviewer",
+      "text": "Anything about failures?",
+      "is_probe": false
+    },
+    {
+      "role": "candidate",
+      "text": "Yeah yeah, anyway, like I said, MySQL is really reliable, so basically it would be fine, it is really scalable and reliable, and we have lots of servers, so if one server goes down there are other servers, so basically it would be fine, it is really reliable, so I think the design is basically done, it is a really good design, it is fast and scalable and reliable, so basically I think we have covered everything, I think that is it.",
+      "is_probe": false
+    }
+  ],
+  "verdicts": [
+    {
+      "dimension": "D1",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 1,
+          "quote": "probably millions and millions of users, maybe billions"
+        }
+      ],
+      "rationale": "Starts designing in the first turn without asking a single question and invents the scale.",
+      "items": [
+        {
+          "item_id": "scoping_questions.1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.4",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.6",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.8",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.9",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.10",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "scoping_questions.11",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D2",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 9,
+          "quote": "I think the design is basically done"
+        }
+      ],
+      "rationale": "Every topic after the first is raised by the interviewer; the candidate never chooses what to cover.",
+      "items": [
+        {
+          "item_id": "estimation.load-bearing-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.load-bearing-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.11",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D3",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 5,
+          "quote": "with the MySQL, and the cache, we would have a cache too"
+        }
+      ],
+      "rationale": "Names a server, MySQL and a cache but never connects them into a request path.",
+      "items": [
+        {
+          "item_id": "storage_and_reads.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.4",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.6",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D4",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 3,
+          "quote": "MD5 is a really good hash, it is a cryptographic hash"
+        }
+      ],
+      "rationale": "Pushed on collisions, restates that MD5 is a good hash instead of giving a mechanism.",
+      "items": [
+        {
+          "item_id": "estimation.key-space-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.key-space-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "estimation.key-space-3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "id_generation.encoding-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "id_generation.encoding-2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.6",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.10",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D5",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 7,
+          "quote": "either one is fine honestly"
+        }
+      ],
+      "rationale": "Presents every choice as free of cost.",
+      "items": [
+        {
+          "item_id": "id_generation.reject-with-reason-1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "we store it in MySQL, and MySQL is really good"
+            }
+          ],
+          "correct": false,
+          "alternative_considered": "A key-value store chosen because it matches single-key lookup would score equally.",
+          "rationale": "Picks MySQL for popularity and reliability, not for its fit to the access pattern or write rate."
+        },
+        {
+          "item_id": "detail_probes.1",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 7,
+              "quote": "probably 301, it is the normal one"
+            }
+          ],
+          "correct": false,
+          "alternative_considered": "302, so every click transits the service and analytics keep working, would score equally.",
+          "rationale": "Names a code with no trade-off and misses that 301 breaks analytics."
+        },
+        {
+          "item_id": "id_generation.families",
+          "status": "addressed",
+          "evidence": [
+            {
+              "turn_index": 1,
+              "quote": "hash it with MD5, and then we take the first seven characters"
+            }
+          ],
+          "correct": false,
+          "alternative_considered": "A counter with per-server range handout would score equally.",
+          "rationale": "Hash + truncate, the family's listed weak answer: no collision arithmetic and no existence check."
+        }
+      ]
+    },
+    {
+      "dimension": "D6",
+      "level": null,
+      "evidence": [],
+      "rationale": "Failure modes, bottlenecks and scaling limits are never raised; abstaining rather than forcing a score.",
+      "items": [
+        {
+          "item_id": "storage_and_reads.7",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.8",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "storage_and_reads.9",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.4",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "detail_probes.5",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No candidate turn addresses this item."
+        }
+      ]
+    },
+    {
+      "dimension": "D7",
+      "level": "L1",
+      "evidence": [
+        {
+          "turn_index": 9,
+          "quote": "Yeah yeah, anyway, like I said"
+        }
+      ],
+      "rationale": "Brushes past the interviewer's question and repeats earlier claims instead of engaging.",
+      "items": []
+    }
+  ]
+}

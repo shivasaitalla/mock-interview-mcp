@@ -21,17 +21,17 @@ interviewer_facts:
   accounts_auth: "out of scope"
 
 scoping_questions:           # D1 — asked before designing
-  - { item: "Identifies shorten + redirect as the two core operations", level: L2, kind: convergent }
-  - { item: "Asks the read:write ratio", level: L2, kind: convergent }
-  - { item: "Asks write volume / QPS rather than assuming it", level: L2, kind: convergent }
-  - { item: "Asks how short the code must be and which charset", level: L2, kind: convergent }
-  - { item: "Asks whether custom aliases are in scope", level: L2, kind: convergent }
-  - { item: "Asks about expiry / TTL", level: L2, kind: convergent }
-  - { item: "Asks whether analytics are needed and whether real time", level: L3, kind: convergent }
-  - { item: "Asks the redirect latency target", level: L3, kind: convergent }
-  - { item: "States an availability-vs-consistency stance", level: L3, kind: divergent }
-  - { item: "Asks whether codes must be unguessable", level: L3, kind: convergent }
-  - { item: "Asks whether one long URL must map to exactly one short code", level: L4, kind: convergent,
+  - { item: "Identifies shorten + redirect as the two core operations", level: L2, kind: convergent, dimension: D1 }
+  - { item: "Asks the read:write ratio", level: L2, kind: convergent, dimension: D1 }
+  - { item: "Asks write volume / QPS rather than assuming it", level: L2, kind: convergent, dimension: D1 }
+  - { item: "Asks how short the code must be and which charset", level: L2, kind: convergent, dimension: D1 }
+  - { item: "Asks whether custom aliases are in scope", level: L2, kind: convergent, dimension: D1 }
+  - { item: "Asks about expiry / TTL", level: L2, kind: convergent, dimension: D1 }
+  - { item: "Asks whether analytics are needed and whether real time", level: L3, kind: convergent, dimension: D1 }
+  - { item: "Asks the redirect latency target", level: L3, kind: convergent, dimension: D1 }
+  - { item: "States an availability-vs-consistency stance", level: L3, kind: divergent, dimension: D1 }
+  - { item: "Asks whether codes must be unguessable", level: L3, kind: convergent, dimension: D1 }
+  - { item: "Asks whether one long URL must map to exactly one short code", level: L4, kind: convergent, dimension: D1,
       note: "The question that most changes the design. Forces the inverted-index discussion." }
 
 estimation:
@@ -43,18 +43,21 @@ estimation:
              capacity one."
       level: L3
       kind: convergent
+      dimension: D2
       citation: "Georgiev & Shmatikov, Gone in Six Characters, arXiv:1604.02734"
-    - item: "Whether one machine suffices — e.g. a 90% cache hit rate leaves only ~120 RPS
+    - item: "Whether one machine suffices — e.g. a 90% cache hit rate leaves only ~10,000 RPS
              reaching the database, so the database is not the bottleneck."
       level: L3
       kind: convergent
+      dimension: D2
   key_space:
-    - { item: "62^6 ~= 56.8 billion", kind: convergent }
-    - { item: "62^7 ~= 3.52 trillion", kind: convergent }
-    - { item: "62^8 ~= 218 trillion", kind: convergent }
+    - { item: "62^6 ~= 56.8 billion", kind: convergent, dimension: D4 }
+    - { item: "62^7 ~= 3.52 trillion", kind: convergent, dimension: D4 }
+    - { item: "62^8 ~= 218 trillion", kind: convergent, dimension: D4 }
 
 id_generation:
   kind: divergent          # ALL families below are acceptable. Score the reasoning.
+  dimension: D5
   acceptable_families:
     - name: counter + base62
       level: L2
@@ -78,35 +81,36 @@ id_generation:
       costs: "64 bits is 11 base62 chars — too long here. Leaks creation time. Needs clock sync."
       senior_signal: "Naming it is L3. REJECTING it for length is L4."
   reject_with_reason:
-    - { item: "UUID / pure random unqualified", level: L1, kind: divergent,
+    - { item: "UUID / pure random unqualified", level: L1, kind: divergent, dimension: D5,
         note: "Rejecting it by citing the collision rate or the length is L3." }
   encoding:
-    - { item: "base62 = [0-9a-zA-Z], URL-safe", level: L2, kind: convergent }
-    - { item: "base58 drops visually ambiguous characters", level: L4, kind: convergent }
+    - { item: "base62 = [0-9a-zA-Z], URL-safe", level: L2, kind: convergent, dimension: D4 }
+    - { item: "base58 drops visually ambiguous characters", level: L4, kind: convergent, dimension: D4 }
 
 storage_and_reads:
   - { item: "Picks a store whose shape matches single-key lookup, OR defends plain Postgres
-             as adequate at this write rate", level: L2, kind: divergent,
+             as adequate at this write rate", level: L2, kind: divergent, dimension: D5,
       note: "BOTH are correct. The judge must accept either." }
-  - { item: "Schema: short_code PK, long_url, created_at, expires_at, owner_id", level: L2, kind: convergent }
+  - { item: "Schema: short_code PK, long_url, created_at, expires_at, owner_id", level: L2, kind: convergent, dimension: D3 }
   - { item: "Caches expiry and permission flags alongside the URL so the redirect path
-             needs no second lookup", level: L3, kind: convergent }
-  - { item: "Separates the read path from the write path", level: L3, kind: convergent }
-  - { item: "Recognises read-heaviness at the START and lets it shape every later choice", level: L4, kind: divergent,
+             needs no second lookup", level: L3, kind: convergent, dimension: D3 }
+  - { item: "Separates the read path from the write path", level: L3, kind: convergent, dimension: D3 }
+  - { item: "Recognises read-heaviness at the START and lets it shape every later choice", level: L4, kind: divergent, dimension: D2,
       note: "Ignoring read skew is the published L2/L4 discriminator." }
-  - { item: "Cache-aside, miss populates from DB", level: L2, kind: convergent }
-  - { item: "Eviction policy, plus invalidation on delete or expiry", level: L3, kind: convergent }
-  - { item: "Negative caching or Bloom filter to serve 404s without touching the DB", level: L4, kind: divergent }
-  - { item: "Gradual traffic restore after cache loss so the DB is not stampeded", level: L4, kind: convergent }
+  - { item: "Cache-aside, miss populates from DB", level: L2, kind: convergent, dimension: D4 }
+  - { item: "Eviction policy, plus invalidation on delete or expiry", level: L3, kind: convergent, dimension: D6 }
+  - { item: "Negative caching or Bloom filter to serve 404s without touching the DB", level: L4, kind: divergent, dimension: D6 }
+  - { item: "Gradual traffic restore after cache loss so the DB is not stampeded", level: L4, kind: convergent, dimension: D6 }
   - { item: "Separate inverted index for long->short, because indexing the long_url column
-             in the main table is expensive", level: L4, kind: convergent,
+             in the main table is expensive", level: L4, kind: convergent, dimension: D4,
       note: "Only needed if 1:1 dedup was established in scoping." }
-  - { item: "Flags the Zipfian working-set assumption as something to measure rather than assume", level: L4, kind: divergent,
+  - { item: "Flags the Zipfian working-set assumption as something to measure rather than assume", level: L4, kind: divergent, dimension: D2,
       note: "Three sources assert Zipf on click distributions; none cite evidence. Flagging it is above the material." }
 
 detail_probes:
   - probe: "301 vs 302"
     kind: divergent
+    dimension: D5
     note: "The most reliably asked detail and the cleanest rubric test. EITHER code is correct WITH reasoning."
     acceptable:
       - "302: every click transits the service, analytics work, higher load."
@@ -118,33 +122,39 @@ detail_probes:
   - probe: "Custom alias collisions"
     level: L3
     kind: divergent
+    dimension: D4
     acceptable:
       - "Make aliases 8-16 chars so they are length-disjoint from 7-char generated codes and cannot collide at all."
       - "Uniqueness check returning 409, plus a reserved-word list."
   - probe: "Expiry and cleanup"
     level: L3
     kind: divergent
+    dimension: D6
     acceptable: ["Lazy delete: 410 at redirect, schedule removal.", "Background sweeper.", "Both."]
     staff_signal: "Distinguishes 410 Gone from 404. Keeps a retired-key record so cleaned-up codes are
                    never reissued — reissuing silently reroutes old traffic to a new destination."
   - probe: "Rate limiting"
     level: L3
     kind: convergent
+    dimension: D6
     expected: "Per-account for creation, per-IP for anonymous creation and for redirects, enforced at the gateway."
   - probe: "Malicious URL screening"
     level: L4
     kind: divergent
+    dimension: D6
     expected: "Background classifier screening destinations AFTER creation, off the redirect path. Flags on the
                record; positives trigger a warning page or review, not silent deletion."
     staff_signal: "Knows it is a batch-and-cache problem, not a synchronous per-redirect call."
   - probe: "Analytics pipeline"
     level: L3
     kind: convergent
+    dimension: D3
     expected: "Publish a click event to a log off the response path; batch consumers; separate analytics store."
     staff_signal: "States the consistency cost — a crash after responding but before publishing loses a click."
   - probe: "Idempotency"
     level: L4
     kind: divergent
+    dimension: D4
     note: "Three different things; conflating them is itself a signal. (a) global dedup one-URL-one-code,
            needing the inverted index plus a lock under concurrency; (b) request retry-safety via an
            Idempotency-Key header; (c) free dedup as a side effect of deterministic hashing."
