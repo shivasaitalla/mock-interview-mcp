@@ -164,3 +164,23 @@ def test_item_label_only_when_the_judge_saw_it():
     assert re.search(r">scoping_questions\.1 <", d1)  # the id alone: saved label and current key disagree
     assert "Label saved at start" not in d1 and first.item not in d1
     assert f"scoping_questions.2: {session.checklist[1].item}" in d1
+
+
+def test_diagram_citation_is_inert():
+    """A quote from the frozen diagram has no turn to link to: it shows as plain text, tagged as the diagram's."""
+    _, session = weak_session()
+    line = '    n_cache["Cache #60;b#62; &"]'
+    session.diagram = f'flowchart LR\n{line}\n    n_client["Client"]\n    n_client --> n_cache\n'
+    d3 = session.scores["D3"].model_dump()
+    d3["evidence"].append({"source": "diagram", "quote": line.strip()})
+    first = d3["items"][-3]  # diagram_items.1
+    first.update(status="addressed", correct=True, evidence=[{"source": "diagram", "quote": "n_client --> n_cache"}])
+    session.scores["D3"] = validate_score(session, DimensionScore.model_validate(d3))
+    page = render(session, load_question("url-shortener"))
+    html = section(page, "D3")
+    tags = Tags()
+    tags.feed(page)
+    assert all(attrs.get("href", "#").startswith("#turn-") for tag, attrs in tags.tags if tag == "a")
+    assert '<blockquote><span class="tag">diagram</span>n_cache[&quot;Cache #60;b#62; &amp;&quot;]</blockquote>' in html
+    assert '<span class="tag">diagram</span>n_client --&gt; n_cache' in html
+    assert "diagram_items.1 <strong>correct</strong>, from the diagram" in html

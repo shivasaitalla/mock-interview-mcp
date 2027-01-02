@@ -10,6 +10,7 @@ const FFT_SIZE = 512;
 const SPEAKING_RMS = 0.02; // ponytail: fixed threshold; calibrate per mic if it misfires
 const HOLD_MS = 300; // stay "speaking" through short gaps between words
 const TICK_MS = 50;
+const REPORT_MS = 1000; // repeat the speaking flag this often: the server reads a silent mic only from fresh reports
 const SCENE_DEBOUNCE_MS = 250;
 const MAX_FRAME = 1 << 20; // the server closes larger frames (ws.py MAX_FRAME)
 const TOO_LARGE = "The drawing is too large to share with the interviewer.";
@@ -33,6 +34,7 @@ socket.onmessage = ({ data }) => {
   const event = JSON.parse(data);
   if (event.type === "speaking") set("interviewer", event.state === "start" ? "speaking" : "idle");
   if (event.type === "ended") end();
+  if (event.type === "check_in") status.textContent = event.text; // the interviewer's nudge, shown, not spoken
 };
 socket.onclose = () => {
   stopMic();
@@ -58,10 +60,13 @@ let stream = null;
 let audio = null;
 let timer = null;
 let speaking = false;
+let reportedAt = -Infinity;
 
 function setSpeaking(value) {
-  if (value === speaking) return;
+  const now = performance.now();
+  if (value === speaking && now - reportedAt < REPORT_MS) return;
   speaking = value;
+  reportedAt = now;
   send(JSON.stringify({ type: "candidate_activity", speaking }));
 }
 
@@ -107,11 +112,12 @@ async function startMic() {
   addEventListener("keydown", resume);
   timer = setInterval(() => {
     const track = stream?.getAudioTracks()[0];
-    // Stale input — a muted or ended track, a suspended context, a hidden tab — reads as silence.
+    // Unavailable input — a muted or ended track, a suspended context, a hidden tab — is not silence: send
+    // nothing, so the server's reports go stale and it stops counting the quiet until sampling resumes.
     if (!track || track.readyState !== "live" || track.muted || audio.state !== "running" || document.hidden) {
       level = 0;
       candidateOrb.style.setProperty("--level", "0");
-      return setSpeaking(false);
+      return;
     }
     analyser.getFloatTimeDomainData(samples);
     let sum = 0;
@@ -133,13 +139,20 @@ addEventListener("pagehide", () => {
 
 let api = null;
 let sentFrame = "";
+let drawn = false; // this page has shared a drawing, so an empty board from here on is a deliberate clear
 let sceneTimer = null;
 
 // onChange also fires for pointer moves and view changes; send only a scene the server has not had.
 // Compared as the frame itself: ids and versions repeat across loaded drawings.
 function sendScene() {
   if (!api || socket.readyState !== WebSocket.OPEN) return; // onopen sends it
-  const frame = JSON.stringify({ type: "scene", elements: api.getSceneElements() });
+  const elements = api.getSceneElements();
+  // A reload or a second tab opens on an empty board; sharing it would wipe the drawing the server holds.
+  if (!drawn && !elements.length) {
+    if (status.textContent === TOO_LARGE) status.textContent = ""; // the oversized drawing is gone
+    return;
+  }
+  const frame = JSON.stringify({ type: "scene", elements });
   if (frame !== sentFrame) {
     if (new TextEncoder().encode(frame).length > MAX_FRAME) {
       status.textContent = TOO_LARGE;
@@ -147,6 +160,7 @@ function sendScene() {
     }
     socket.send(frame);
     sentFrame = frame;
+    drawn = true;
   }
   // Sent, or the server already has it (e.g. the last shared drawing reloaded): the board is shared again.
   if (status.textContent === TOO_LARGE) status.textContent = "";

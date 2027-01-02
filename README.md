@@ -70,7 +70,19 @@ put `"MOCK_INTERVIEW_UI=1", "uv"` first in `--args`. A plain
   the words take to say (at most 12 seconds), and the next candidate turn or `end_interview` stops
   it. For it to line up, the CLI records its own turn *before* speaking it — with VoiceMode, before
   calling `converse`. The brief asks for this.
-- The drawing goes to the local server over that socket, but is not saved or graded yet.
+- The drawing goes to the local server over that socket. About 0.4 s after the last edit it becomes a
+  revision: the labelled boxes and the arrows bound between them, with layout and ids dropped, so
+  moving a box changes nothing. Beside the session, `sessions/<session_id>/changes.jsonl` gets one
+  line per component or arrow added or removed, and `sessions/<session_id>/graph.json` holds the
+  latest revision.
+- If you go quiet for 12 seconds while still drawing, the page shows "How’s the sketch coming
+  along?" as text, and the CLI gets it on its next `record_turn` as `check_in`. Questions about
+  what the board leaves unclear (an unlabeled box, an arrow attached at one end, one component under
+  two names) come back the same way, once each, as `diagram_questions`.
+- `end_interview` freezes the board: an edit that reached the server first is in the frozen
+  diagram, and anything after it is refused. The frozen Mermaid is saved in the session file, and
+  only D3's judge sees it. Without the call view, or with nothing drawn, the D3 judge marks the
+  diagram items not addressed.
 
 See [`docs/ui-architecture.md`](docs/ui-architecture.md) for the design.
 
@@ -110,7 +122,9 @@ to `record_score` with its dimension. The brief asks for this, but the server ca
 the judge separate from the interviewer is your responsibility.
 
 `record_score` rejects a verdict whose quotes are not the candidate's words at the turns it cites, or whose
-answer-key items do not match the dimension. Resending an identical verdict is a no-op; a different one for
+answer-key items do not match the dimension. D3 may also quote whole lines of the frozen diagram, checked
+against the diagram as it was frozen, and may add `diagram_questions` where the board and the transcript
+disagree, citing both; a disagreement is a question for the candidate, never a penalty. Resending an identical verdict is a no-op; a different one for
 an already scored dimension is refused unless it sets `replace: true`. `get_scorecard` names any dimension
 still missing. It gives each dimension's level, the count of items not addressed and a level estimate
 (the lower middle of the assessed levels, with the quotes behind it) — never a composite score.
@@ -118,8 +132,9 @@ still missing. It gives each dimension's level, the count of items not addressed
 `render_scorecard` writes the same scorecard to `sessions/<session_id>.html` and returns its absolute path.
 The page is a single UTF-8 file with inline styles and no scripts, and it fetches nothing, so it opens
 offline. It shows every dimension's level or abstention, each answer-key item, the level estimate and
-the whole transcript in order with probe turns marked; every quote links to the turn it came from. The
-candidate's words and the judge's text are escaped, so HTML or a URL in them shows as plain text. Calling
+the whole transcript in order with probe turns marked; every transcript quote links to the turn it came from. The
+candidate's words and the judge's text are escaped, so HTML or a URL in them shows as plain text. A quote
+from the diagram has no turn to link to, so it shows as plain text marked "diagram". Calling
 it again rewrites the file atomically.
 
 Voice is not our problem: pair it with [VoiceMode](https://github.com/mbailey/voicemode),

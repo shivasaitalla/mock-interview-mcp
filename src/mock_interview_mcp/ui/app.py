@@ -2,6 +2,7 @@ import asyncio
 import secrets
 import socket
 import threading
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..session import _SESSION_ID
-from .ws import MAX_FRAME, Hub, interview_ws, server_event_ok
+from .ws import MAX_FRAME, TICK, Hub, Live, interview_ws, server_event_ok
 
 HOST = "127.0.0.1"
 STATIC = Path(__file__).parent / "static"
@@ -65,14 +66,18 @@ async def _page(request: Request) -> Response:
 
 
 class _Server(uvicorn.Server):
-    def __init__(self, config: uvicorn.Config) -> None:
+    def __init__(self, config: uvicorn.Config, timers: Callable[[], Awaitable[None]]) -> None:
         super().__init__(config)
         self.ready = threading.Event()
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.timers = timers
+        self._timers: asyncio.Task[None] | None = None
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         self.loop = asyncio.get_running_loop()
         await super().startup(sockets=sockets)
+        # The timers run on the listener's loop; asyncio.run cancels them when it stops serving.
+        self._timers = self.loop.create_task(self.timers())
         self.ready.set()
 
 
@@ -81,6 +86,7 @@ class LocalUI:
 
     def __init__(self) -> None:
         self.hub = Hub()
+        self.live = Live()
         self._tokens: dict[str, str] = {}  # bootstrap token -> session id
         self._cookies: dict[str, str] = {}  # cookie value -> session id
         self._server: _Server | None = None
@@ -136,7 +142,7 @@ class LocalUI:
             ws_max_size=MAX_FRAME,
             timeout_graceful_shutdown=2,
         )
-        self._server = server = _Server(config)
+        self._server = server = _Server(config, self._timers)
 
         def run() -> None:
             try:
@@ -149,6 +155,13 @@ class LocalUI:
         if not server.ready.wait(10) or not server.started:
             self.close()
             raise RuntimeError("interview UI failed to start")
+
+    async def _timers(self) -> None:
+        """Commit debounced scenes and send check-ins, every TICK seconds."""
+        while True:
+            await asyncio.sleep(TICK)
+            for session_id, event in await self.live.tick():
+                await self.hub.publish(session_id, event)
 
     def close(self) -> None:
         if self._server is not None:

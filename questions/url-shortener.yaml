@@ -161,6 +161,12 @@ detail_probes:
     above_the_material: "Naming that strict 1:1 conflicts with per-user analytics and per-user expiry
                          on the same destination. Unresolved in every published source."
 
+# D3 — judge-only, graded from the board as it stood at end_interview. Not on the interviewer's checklist.
+diagram_items:
+  - { item: "A path of arrows runs from the client to the store that holds the links", level: L2, kind: convergent, dimension: D3 }
+  - { item: "Every component is reachable from the client along the arrows: none is left unconnected", level: L2, kind: convergent, dimension: D3 }
+  - { item: "The read path (redirect) and the write path (shorten) are drawn as separate routes", level: L3, kind: convergent, dimension: D3 }
+
 failure_modes:
   - { item: "Arithmetic theatre — QPS and storage computed only to conclude 'it's a lot'", dimension: D2 }
   - { item: "Hand-waving the ID generator", dimension: D4 }

@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 DIMENSIONS: tuple[Dimension, ...] = get_args(Dimension)
 # The acceptable-families block has no checklist row; the judge grades it as one D5 item.
 FAMILIES_ID = "id_generation.families"
+# Judge-only items graded from the frozen board; a dimension holding any is the one shown the diagram.
+DIAGRAM_PREFIX = "diagram_items."
 
 
 class ScoreError(ValueError):
@@ -27,8 +29,10 @@ class ScoreError(ValueError):
 
 
 class EvidenceSpan(BaseModel):
-    turn_index: int = Field(ge=0)
+    # A transcript span names its turn; a diagram span quotes one line of the frozen Mermaid and has no turn.
+    turn_index: int | None = Field(default=None, ge=0)
     quote: str
+    source: Literal["transcript", "diagram"] = "transcript"
 
 
 class ItemVerdict(BaseModel):
@@ -48,6 +52,8 @@ class DimensionScore(BaseModel):
     evidence: list[EvidenceSpan] = []
     rationale: str = ""
     items: list[ItemVerdict] = []
+    # Where the diagram and the transcript disagree: questions for the candidate, never a penalty.
+    diagram_questions: list[str] = []
 
 
 class LevelEstimate(BaseModel):
@@ -125,7 +131,15 @@ def _items(question: Question) -> list[_Item]:
               "ID generation scheme: which family the candidate chose and how well they reasoned about it",
               {"acceptable_families": families})
     )  # fmt: skip
+    items += [
+        _Item(f"{DIAGRAM_PREFIX}{i}", k.dimension, k.kind, k.level, k.item, k.model_dump(exclude_none=True, exclude=skip))
+        for i, k in enumerate(q.diagram_items, 1)
+    ]
     return items
+
+
+def _diagram_dimensions(items: list[_Item]) -> set[Dimension]:
+    return {it.dimension for it in items if it.id.startswith(DIAGRAM_PREFIX)}
 
 
 def _cells(rubric: str, prefix: str, dimension: Dimension, count: int) -> list[str]:
@@ -179,9 +193,31 @@ DIVERGENT = (
 )
 
 
+def _diagram_block(rubric: str, diagram: str | None) -> list[str]:
+    if diagram is None:
+        board = ["The candidate drew no diagram in this interview."]
+    else:
+        board = ["The candidate's diagram, frozen when the interview ended:", "```mermaid", diagram.rstrip("\n"), "```"]
+    return [
+        "## Diagram",
+        _section(rubric, "## The diagram"),
+        "",
+        *board,
+        "The diagram is evidence only, like the transcript.",
+        "",
+    ]
+
+
+DIAGRAM_SCHEMA = (
+    'To cite the diagram, quote one whole line of it, with no turn_index: {"source": "diagram", "quote": "..."}. '
+    'Where the diagram and the transcript disagree, add "diagram_questions": ["..."], each a question for the '
+    "candidate, and cite both the diagram line and the candidate's words it rests on."
+)
+
+
 def _prompt(
     d: Dimension, rubric: str, items: list[_Item], failure_modes: list[str],
-    transcript: NormalisedTranscript, extracted: list[int],
+    transcript: NormalisedTranscript, extracted: list[int], board: list[str],
 ) -> str:  # fmt: skip
     _, name, description = _cells(rubric, f"| {d} |", d, 3)
     names, anchors = _cells(rubric, "| | L1", d, 5)[1:], _cells(rubric, f"| **{d} ", d, 5)[1:]
@@ -238,6 +274,7 @@ def _prompt(
         turns,
         "```",
         "",
+        *board,
         "## How to grade: two stages in one reply",
         "Stage 1, evidence. For the dimension and for each answer-key item, quote the candidate's exact words with "
         "the zero-based turn_index they come from. Quote candidate turns only, verbatim. An item with no supporting "
@@ -250,6 +287,7 @@ def _prompt(
         "Reply with one JSON object and nothing else:",
         schema,
         items_rule,
+        *([DIAGRAM_SCHEMA] if board else []),
     ])  # fmt: skip
 
 
@@ -257,10 +295,13 @@ def judge_prompts(session: Session, question: Question, rubric: str) -> dict[Dim
     transcript = normalise(session)
     extracted = [i for i, volunteered in volunteered_map(session).items() if not volunteered]
     items = _items(question)
+    shown = _diagram_dimensions(items)
+    board = _diagram_block(rubric, session.diagram) if shown else []
     return {
         d: _prompt(
             d, rubric, [it for it in items if it.dimension == d],
             [fm.item for fm in question.failure_modes if fm.dimension == d], transcript, extracted,
+            board if d in shown else [],
         )  # fmt: skip
         for d in DIMENSIONS
     }
@@ -270,8 +311,22 @@ def _squash(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def _check_span(session: Session, span: EvidenceSpan, where: str) -> None:
+def _check_span(session: Session, span: EvidenceSpan, where: str, shown: bool) -> None:
+    if span.source == "diagram":
+        if not shown:
+            raise ScoreError(f"{where}: this dimension was not shown the diagram; cite the transcript")
+        if span.turn_index is not None:
+            raise ScoreError(f"{where}: a diagram quote has no turn_index")
+        if session.diagram is None:
+            raise ScoreError(f"{where}: no diagram was drawn; mark the diagram items not_addressed")
+        # Checked against the Mermaid frozen at end_interview only, never a later revision. A whole line, trimmed at
+        # its ends only: Mermaid ids are case-sensitive.
+        if not span.quote.strip() or span.quote.strip() not in {line.strip() for line in session.diagram.splitlines()}:
+            raise ScoreError(f"{where}: quote {span.quote!r} is not a line of the frozen diagram")
+        return
     i = span.turn_index
+    if i is None:
+        raise ScoreError(f"{where}: a transcript quote needs its turn_index")
     if i >= len(session.turns):
         raise ScoreError(f"{where}: no turn {i}; the transcript has {len(session.turns)} turns")
     turn = session.turns[i]
@@ -285,10 +340,13 @@ def _check_span(session: Session, span: EvidenceSpan, where: str) -> None:
         raise ScoreError(f"{where}: quote {span.quote!r} not found in turn {i}")
 
 
-def validate_score(session: Session, score: DimensionScore) -> DimensionScore:
-    """Check one judge verdict against the session's transcript and question, and derive `volunteered`."""
+def validate_score(session: Session, score: DimensionScore, item_ids: set[str] | None = None) -> DimensionScore:
+    """Check one judge verdict against the session's transcript and question, and derive `volunteered`. item_ids,
+    when given, narrows the answer key to the items a stored verdict was graded on."""
     d = score.dimension
-    kinds = {it.id: it.kind for it in _items(load_question(session.question_id)) if it.dimension == d}
+    everything = _items(load_question(session.question_id))
+    kinds = {it.id: it.kind for it in everything if it.dimension == d and (item_ids is None or it.id in item_ids)}
+    shown = d in _diagram_dimensions(everything)
     ids = [v.item_id for v in score.items]
     problems = [
         f"{label}: {', '.join(found)}"
@@ -305,7 +363,15 @@ def validate_score(session: Session, score: DimensionScore) -> DimensionScore:
     if score.level is not None and not score.evidence:
         raise ScoreError(f"{d}: a level needs dimension evidence; use level null to abstain")
     for span in score.evidence:
-        _check_span(session, span, d)
+        _check_span(session, span, d, shown)
+    if score.diagram_questions:
+        if not shown:
+            raise ScoreError(f"{d}: this dimension was not shown the diagram, so it has no diagram_questions")
+        if any(not q.strip() for q in score.diagram_questions):
+            raise ScoreError(f"{d}: empty diagram question")
+        cited = {s.source for s in [*score.evidence, *(s for v in score.items for s in v.evidence)]}
+        if cited != {"transcript", "diagram"}:
+            raise ScoreError(f"{d}: diagram_questions must rest on both the diagram and the transcript; cite each")
 
     volunteered = volunteered_map(session)
     items = []
@@ -324,10 +390,13 @@ def validate_score(session: Session, score: DimensionScore) -> DimensionScore:
             raise ScoreError(f"{where}: an addressed item needs correct true or false")
         if kinds[v.item_id] == "divergent" and not (v.alternative_considered or "").strip():
             raise ScoreError(f"{where}: a divergent item needs alternative_considered, an alternative scored equally")
+        if v.item_id.startswith(DIAGRAM_PREFIX) and all(s.source != "diagram" for s in v.evidence):
+            raise ScoreError(f"{where}: a diagram item needs a quoted diagram line; use not_addressed to abstain")
         for span in v.evidence:
-            _check_span(session, span, where)
-        first = min(span.turn_index for span in v.evidence)
-        items.append(v.model_copy(update={"volunteered": volunteered[first]}))
+            _check_span(session, span, where, shown)
+        # A diagram line was not asked for or volunteered in any turn: graph-only evidence carries no signal.
+        turns = [s.turn_index for s in v.evidence if s.source == "transcript"]
+        items.append(v.model_copy(update={"volunteered": volunteered[min(turns)] if turns else None}))
     return score.model_copy(update={"items": items})
 
 

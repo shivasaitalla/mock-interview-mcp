@@ -57,3 +57,18 @@ first-class field on every answer-key item, not a footnote.
 
 Ship unweighted. Only two sources state any ordering and both are single-vendor
 claims, not consensus. Weights are a config knob, defaulted off.
+
+## The diagram
+
+D3 alone is shown the candidate's board, frozen when the interview ended and written as
+Mermaid: the labelled components and the arrows bound between them. Layout, colour and
+loose text are not part of it, and nothing drawn after the end is.
+
+- The diagram items are graded from the diagram: an item is addressed only when a line of
+  the diagram shows it. Transcript items may cite the diagram as well as the candidate's
+  words.
+- No diagram, or connectivity left unfinished (a component with no arrow, or a path that
+  stops short of where the item needs it to go), is not evidence. Mark the item
+  not_addressed: an unfinished board is an abstention, never a low score.
+- Where the diagram and the transcript disagree, mark neither down. Grade each item on the
+  evidence that supports it, and ask the candidate which they meant as a diagram question.

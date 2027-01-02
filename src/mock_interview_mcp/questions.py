@@ -101,6 +101,8 @@ class Question(BaseModel):
     storage_and_reads: list[KeyItem]
     detail_probes: list[Probe]
     failure_modes: list[FailureMode]
+    # Judge-only items graded from the board frozen at end_interview, ids diagram_items.1..n; never in the checklist.
+    diagram_items: list[KeyItem] = []
 
     def checklist(self) -> list[ChecklistItem]:
         sections = [

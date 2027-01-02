@@ -352,3 +352,30 @@ def test_cleanup_failure_after_publish_reports_success(root, monkeypatch):
     with pytest.raises(SessionError, match="disk full"):
         anyio.run(server.record_turn, sid, "candidate", "lost", False)
     assert [t.text for t in load(sid).turns] == ["hello"]
+
+
+def test_a_verdict_stored_before_the_diagram_items_keeps_its_identical_retry(root):
+    from mock_interview_mcp.scoring import DIAGRAM_PREFIX
+
+    s, verdicts = fixture_session("weak")
+    end(s.id)
+    full = verdicts["D3"]
+    legacy = full.model_copy(update={"items": [i for i in full.items if not i.item_id.startswith(DIAGRAM_PREFIX)]})
+    # What a build before the diagram items stored: the same verdict, graded on the key it had then.
+    with edit_session(s.id) as doc:
+        checked = validate_score(doc, full)
+        doc.scores["D3"] = checked.model_copy(
+            update={"items": [i for i in checked.items if not i.item_id.startswith(DIAGRAM_PREFIX)]}
+        )
+    stored = load(s.id).scores["D3"]
+    assert record_score(s.id, "D3", legacy) == stored
+    # Anything newly graded needs the diagram items.
+    with pytest.raises(ScoreError, match="missing ids: diagram_items.1, diagram_items.2, diagram_items.3"):
+        record_score(s.id, "D3", legacy.model_copy(update={"rationale": "a second opinion"}), replace=True)
+    with pytest.raises(SessionError, match="replace"):
+        record_score(s.id, "D3", full)
+    assert record_score(s.id, "D3", full, replace=True) == validate_score(load(s.id), full)
+    fresh, _ = fixture_session("weak")
+    end(fresh.id)
+    with pytest.raises(ScoreError, match="missing ids: diagram_items.1"):
+        record_score(fresh.id, "D3", legacy)

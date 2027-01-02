@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import os
 import subprocess
 import sys
@@ -31,6 +32,9 @@ You are the interviewer in a {duration}-minute system design mock interview: {ti
   turn before you say it (with VoiceMode, before calling converse). Set is_probe when your turn asks
   one of the probes. Optionally pass covered_items: checklist ids the candidate
   has now addressed. Use the uncovered list it returns to choose your next question.
+- With the browser call view, record_turn may also return check_in, a line the candidate was just shown because
+  they went quiet while drawing, and diagram_questions about what their board leaves unclear. Follow up on the
+  check-in, and fold each diagram question into the conversation when it fits, one at a time.
 - Do not score or grade during the interview. When time is up or the candidate stops, call end_interview.
 - end_interview returns seven judge_prompts, one per dimension. Run each in a fresh subagent or session
   with no interviewer context; never grade them yourself in this conversation. Pass each JSON reply as
@@ -56,6 +60,7 @@ def pulse_seconds(text: str) -> float:
 def _speaking(session_id: str, state: str) -> None:
     _pulses.pop(session_id, None)
     assert _ui is not None
+    _ui.live.interviewer(session_id, state == "start")  # the interviewer talking is not the candidate's silence
     _ui.publish(session_id, {"type": "speaking", "state": state})
 
 
@@ -115,14 +120,22 @@ async def record_turn(
     session_id: str, role: Role, text: str, is_probe: bool, covered_items: list[str] | None = None
 ) -> dict[str, Any]:
     """Append one turn, verbatim, to the transcript. covered_items optionally names checklist ids the
-    candidate has now addressed. Returns the turn index and the checklist ids still uncovered."""
-    with store.edit_session(session_id) as session:
-        turn = store.append_turn(session, role, text, is_probe, covered_items)
+    candidate has now addressed. Returns the turn index and the checklist ids still uncovered, and with the
+    call view, once each, any check_in the candidate was shown and new diagram_questions about their board."""
+    with contextlib.ExitStack() as commit:
+        with store.edit_session(session_id) as session:
+            turn = store.append_turn(session, role, text, is_probe, covered_items)
+            if _ui is not None:
+                # Held through the write and the take: Live.tick queues a check-in either before this turn commits,
+                # and it is handed over now, or after, for the next turn. A refused or failed turn takes nothing.
+                commit.enter_context(_ui.live.lock)
+        feedback = _ui.live.take(session_id) if _ui is not None else {}
     _turn_recorded(session_id, role, text)  # after the write commits, so a refused turn shows nothing
     return {
         "turn_index": turn.index,
         "uncovered": store.uncovered(session),
         "covered_count": len(session.covered_items),
+        **feedback,
     }
 
 
@@ -132,8 +145,11 @@ async def end_interview(session_id: str) -> dict[str, Any]:
     the length-normalised transcript and seven judge_prompts, one per dimension D1-D7. Run each prompt in a
     fresh subagent and pass its reply to record_score. Calling it again returns the same result."""
     # Built inside the transaction, so a content error that breaks the prompts leaves the session open.
+    # The session lock also orders the freeze against scene acceptance: a scene is in the frozen diagram or refused.
     with store.edit_session(session_id) as session:
         if session.ended_at is None:
+            graph = _ui.live.freeze(session_id) if _ui is not None else None
+            session.diagram = graph.mermaid() if graph is not None else None
             session.ended_at = datetime.now(timezone.utc)
         result = {
             "session_id": session.id,
@@ -147,6 +163,7 @@ async def end_interview(session_id: str) -> dict[str, Any]:
             "judge_prompts": judge_prompts(session, load_question(session.question_id), rubric_markdown()),
         }
     if _ui is not None:
+        _ui.live.end(session_id)  # stops its timers: no more check-ins, no more scenes
         _turn_recorded(session_id, "candidate", "")  # cancels any pulse and stops the orb
         _ui.publish(session_id, {"type": "ended"})
     return result

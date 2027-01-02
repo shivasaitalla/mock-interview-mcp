@@ -23,6 +23,16 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "transcripts"
 TS = datetime(2027, 1, 1, 9, 0, tzinfo=timezone.utc)
 DIMS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7"]
 D5_IDS = ["id_generation.reject-with-reason-1", "storage_and_reads.1", "detail_probes.1", "id_generation.families"]
+DIAGRAM_IDS = ["diagram_items.1", "diagram_items.2", "diagram_items.3"]
+# A frozen board: Client -> API -> DB, as Graph.mermaid() writes it.
+MERMAID = (
+    "flowchart LR\n"
+    '    n_api["API"]\n'
+    '    n_client["Client"]\n'
+    '    n_db["DB"]\n'
+    "    n_api --> n_db\n"
+    "    n_client --> n_api\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +68,7 @@ def expected_ids():
     q = load_question("url-shortener")
     ids = {d: [r.id for r in q.checklist() if r.dimension == d] for d in DIMS}
     ids["D5"].append("id_generation.families")
+    ids["D3"] += DIAGRAM_IDS
     return ids
 
 
@@ -186,7 +197,7 @@ def test_evidence_and_volunteering():
 def test_not_addressed_is_counted():
     data, _, card = scored("weak")
     raw = sum(i["status"] == "not_addressed" for v in data["verdicts"] for i in v["items"])
-    assert raw == 35 and card.not_addressed_count == raw
+    assert raw == 38 and card.not_addressed_count == raw
     assert card.model_dump()["not_addressed_count"] == raw
     d6 = card.dimensions["D6"]
     assert d6.level is None and all(i.status == "not_addressed" and i.correct is None for i in d6.items)
@@ -197,7 +208,7 @@ def test_not_addressed_is_counted():
     silent = {d: validate_score(session, score(d, abstain(ids))) for d, ids in expected_ids().items()}
     none = level_estimate(Scorecard(dimensions=silent))
     assert none.level is None and none.evidence == {} and list(none.levels) == DIMS
-    assert Scorecard(dimensions=silent).not_addressed_count == 38
+    assert Scorecard(dimensions=silent).not_addressed_count == 41
 
     # Lower middle of the assessed levels; abstentions are left out, not counted as L1.
     levels = {"D1": "L4", "D2": "L1", "D3": "L3", "D4": None, "D5": "L2", "D6": "L3", "D7": "L2"}
@@ -275,3 +286,94 @@ def test_escaped_pipe_keeps_level_anchors():
     short = rubric_markdown().replace(" Designs before scoping. Assumes requirements. |", "")
     with pytest.raises(ScoreError, match="D1"):
         judge_prompts(session, q, short)
+
+
+def diagram(quote, **extra):
+    return {"source": "diagram", "quote": quote, **extra}
+
+
+def test_d3_only_uses_frozen_mermaid_and_abstains_without_diagram():
+    q = load_question("url-shortener")
+    assert [(k.dimension, k.kind) for k in q.diagram_items] == [("D3", "convergent")] * 3
+    assert not any(row.id.startswith("diagram_items") for row in q.checklist())  # judge-only
+    _, plain = fixture("strong")  # a CLI-only interview: nothing was drawn
+    drawn = plain.model_copy(update={"diagram": MERMAID})
+    rubric = rubric_markdown()
+    before, after = judge_prompts(plain, q, rubric), judge_prompts(drawn, q, rubric)
+
+    # Only D3 is shown the frozen diagram; the other six prompts are byte-identical either way.
+    assert [d for d in DIMS if before[d] != after[d]] == ["D3"]
+    assert "```mermaid\n" + MERMAID + "```" in after["D3"]
+    for d in DIMS:
+        if d != "D3":
+            assert "diagram" not in after[d].lower(), d
+    # D3 carries the rubric's diagram rules with or without a drawing: abstain on absence, ask on conflict.
+    rules = rubric.split("## The diagram", 1)[1].split("\n## ", 1)[0].strip()
+    assert "not_addressed" in rules and "diagram question" in rules
+    assert rules in before["D3"] and rules in after["D3"]
+    assert "drew no diagram" in before["D3"] and "drew no diagram" not in after["D3"]
+    assert '"source": "diagram"' in after["D3"] and "diagram_questions" in after["D3"]
+
+    d3 = expected_ids()["D3"]
+    transcript = d3[: -len(DIAGRAM_IDS)]
+    link = {**addressed("diagram_items.1", alt=None), "evidence": [diagram("n_client --> n_api")]}
+
+    # No diagram: every diagram item abstains, and no diagram line can be cited.
+    assert validate_score(plain, score("D3", abstain(d3))).items[-1].status == "not_addressed"
+    with pytest.raises(ScoreError, match="no diagram was drawn"):
+        validate_score(plain, score("D3", abstain(transcript) + [link] + abstain(DIAGRAM_IDS[1:])))
+
+    # A drawn diagram: quote a whole frozen line; graph-only evidence has no volunteered signal.
+    ok = validate_score(drawn, score("D3", abstain(transcript) + [link] + abstain(DIAGRAM_IDS[1:])))
+    item = ok.items[len(transcript)]
+    assert item.item_id == "diagram_items.1" and item.volunteered is None
+    assert item.evidence[0].source == "diagram" and item.evidence[0].turn_index is None
+
+    # Mixed evidence keeps both spans and takes volunteered from the transcript span.
+    read_path = (5, "so the read path is separate from the write path")
+    mixed = {**addressed("storage_and_reads.4", read_path, alt=None)}
+    mixed["evidence"].append(diagram("n_api --> n_db"))
+    i = transcript.index("storage_and_reads.4")
+    items = abstain(transcript[:i]) + [mixed] + abstain(transcript[i + 1 :]) + abstain(DIAGRAM_IDS)
+    got = validate_score(drawn, score("D3", items, "L2", [diagram("n_client --> n_api")])).items[i]
+    assert [s.source for s in got.evidence] == ["transcript", "diagram"]
+    assert got.volunteered is volunteered_map(drawn)[5]
+
+    def d3_with(evidence):
+        return score("D3", abstain(transcript) + [{**link, "evidence": evidence}] + abstain(DIAGRAM_IDS[1:]))
+
+    bad = {
+        # Graded against the frozen input only: a line drawn after the end, or part of a line, is not in it.
+        "not a line of the frozen diagram": d3_with([diagram("n_api --> n_cache")]),
+        "frozen diagram": d3_with([diagram("n_client")]),
+        "no turn_index": d3_with([diagram("n_client --> n_api", turn_index=1)]),
+        "needs its turn_index": d3_with([diagram("n_client --> n_api"), {"quote": "read path"}]),
+        "quoted diagram line": d3_with([{"turn_index": 5, "quote": "read path"}]),
+    }
+    for message, verdict in bad.items():
+        with pytest.raises(ScoreError, match=message):
+            validate_score(drawn, verdict)
+    # A whole line, trimmed at its ends only: Mermaid ids are case-sensitive and the inner spacing is kept.
+    for quote in ("N_CLIENT --> N_API", "n_client  -->  n_api"):
+        with pytest.raises(ScoreError, match="not a line of the frozen diagram"):
+            validate_score(drawn, d3_with([diagram(quote)]))
+    assert validate_score(drawn, d3_with([diagram("\tn_client --> n_api  ")]))
+
+    # D3 isolation: no other dimension was shown the diagram, so none may cite it or ask about it.
+    d1 = expected_ids()["D1"]
+    with pytest.raises(ScoreError, match="D1: .*not shown the diagram"):
+        validate_score(drawn, score("D1", abstain(d1), "L2", [diagram("n_client --> n_api")]))
+    asks = {"dimension": "D1", "level": None, "items": abstain(d1), "diagram_questions": ["Is the DB the store?"]}
+    with pytest.raises(ScoreError, match="D1: .*not shown the diagram"):
+        validate_score(drawn, DimensionScore.model_validate(asks))
+
+    # A conflict becomes a clarifying question grounded in both sources, never a penalty.
+    question = "You said reads go through a cache, but the diagram has no cache. Which is it?"
+    grounded = score("D3", items, "L2", [diagram("n_client --> n_api")]).model_copy(
+        update={"diagram_questions": [question]}
+    )
+    assert validate_score(drawn, grounded).diagram_questions == [question]
+    one_sided = score("D3", abstain(transcript) + [link] + abstain(DIAGRAM_IDS[1:]), "L2", [diagram("n_api --> n_db")])
+    for questions, message in (([question], "both the diagram and the transcript"), (["  "], "empty diagram question")):
+        with pytest.raises(ScoreError, match=message):
+            validate_score(drawn, one_sided.model_copy(update={"diagram_questions": questions}))

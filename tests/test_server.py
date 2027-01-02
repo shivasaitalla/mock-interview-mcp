@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 import anyio
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -332,7 +333,7 @@ def test_render_scorecard_rejects_missing_dimensions(tmp_path, monkeypatch):
         ok(await s.call_tool("record_score", {"session_id": sid, "dimension": "D7", "verdict": last}))
         saved = (root / "sessions" / f"{sid}.json").read_bytes()
         html.mkdir()  # An I/O failure is reported, and leaves the session and no temp file behind.
-        assert "cannot write scorecard" in error_text(await s.call_tool("render_scorecard", {"session_id": sid}))
+        assert f"cannot write {sid}.html" in error_text(await s.call_tool("render_scorecard", {"session_id": sid}))
         html.rmdir()
         first = ok(await s.call_tool("render_scorecard", {"session_id": sid}))
         second = ok(await s.call_tool("render_scorecard", {"session_id": sid}))  # rewrites in place
@@ -404,3 +405,212 @@ def test_browser_opener_failure_names_no_link(tmp_path, monkeypatch, capfd):
     server._open_browser(URL)
     out, err = capfd.readouterr()
     assert (out, err) == ("", "mock-interview: could not open the call view in a browser\n")
+
+
+def _box(id, label, x=0):
+    """A labelled Excalidraw rectangle: the shape and its bound text."""
+    return [
+        {"id": id, "type": "rectangle", "x": x, "y": 0, "width": 100, "height": 60},
+        {"id": f"{id}-t", "type": "text", "text": label, "originalText": label, "containerId": id},
+    ]
+
+
+def test_end_freezes_pending_scene_against_concurrent_update(tmp_path, monkeypatch):
+    """Scene acceptance and end_interview take the same session lock: a scene is in the graded snapshot or refused."""
+    import threading
+    from types import SimpleNamespace
+
+    from mock_interview_mcp import server
+    from mock_interview_mcp import session as store
+    from mock_interview_mcp.diagram import normalise
+    from mock_interview_mcp.ui.ws import Live
+
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(content_root(tmp_path)))
+    live = Live(clock=lambda: 0.0)  # the debounce never comes due, so only end_interview commits a scene
+    monkeypatch.setattr(server, "_ui", SimpleNamespace(live=live, publish=lambda sid, event: None))
+    question = load_question("url-shortener")
+
+    def end(sid):
+        return anyio.run(server.end_interview, sid)
+
+    # A pending scene, accepted moments before the end, is flushed into the frozen diagram.
+    sid = store.new_session(question).id
+    browser = object()
+    live.join(sid, browser)
+    first = _box("a", "API")
+    assert live.scene(sid, browser, first)
+    assert not live.scene(sid, browser, first)  # a repeated scene is not an edit
+    moved = _box("a", "API", x=40)
+    assert live.scene(sid, browser, moved)  # geometry alone is an edit
+    result = end(sid)
+    frozen = store.load(sid).diagram
+    assert frozen == normalise(moved).mermaid()
+    assert "```mermaid\n" + frozen + "```" in result["judge_prompts"]["D3"]
+    assert frozen not in result["judge_prompts"]["D1"]
+    assert json.loads((root_graph := tmp_path / "sessions" / sid / "graph.json").read_text())["revision"] == 1
+
+    # Later edits are refused, and a second end returns the same snapshot without flushing again.
+    assert not live.scene(sid, browser, _box("b", "DB"))
+    assert end(sid) == result and store.load(sid).diagram == frozen
+    assert json.loads(root_graph.read_text())["revision"] == 1
+
+    # No scene ever: nothing is frozen, and D3 is told nothing was drawn.
+    blank = store.new_session(question).id
+    assert store.load(blank).diagram is None
+    assert "drew no diagram" in end(blank)["judge_prompts"]["D3"] and store.load(blank).diagram is None
+
+    # A superseded socket's scenes are discarded; only the newest connection feeds the board.
+    sid = store.new_session(question).id
+    old, new = object(), object()
+    live.join(sid, old)
+    live.join(sid, new)
+    assert not live.scene(sid, old, _box("x", "Stale"))
+    assert live.scene(sid, new, _box("x", "Fresh"))
+    live.leave(sid, old)  # the old socket closing does not unseat the new one
+    assert live.scene(sid, new, _box("x", "Fresher"))
+    end(sid)
+    assert store.load(sid).diagram == normalise(_box("x", "Fresher")).mermaid()
+
+    # A writer racing the end: every scene accepted before it is in the snapshot's lineage, every one after is refused.
+    for _ in range(3):
+        sid = store.new_session(question).id
+        live.join(sid, browser)
+        accepted, started = [], threading.Event()
+
+        def draw():  # until the end has refused it a few times
+            k = 0
+            while accepted.count(False) < 5 and k < 100_000:
+                accepted.append(live.scene(sid, browser, _box("n", f"S{k}")))
+                started.set()
+                k += 1
+
+        writer = threading.Thread(target=draw)
+        writer.start()
+        assert started.wait(5)
+        end(sid)
+        writer.join(30)
+        n = accepted.count(True)
+        assert n > 0 and accepted == [True] * n + [False] * 5
+        assert store.load(sid).diagram == normalise(_box("n", f"S{n - 1}")).mermaid()
+
+
+def test_live_needs_the_new_tabs_own_mic_and_hands_each_turn_only_what_it_committed(tmp_path, monkeypatch):
+    """A replacement tab starts the quiet clock afresh from its own reports, and a check-in queued after a turn
+    commits waits for the next turn."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from mock_interview_mcp import server, turntaking
+    from mock_interview_mcp import session as store
+    from mock_interview_mcp.ui.ws import Live
+
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(content_root(tmp_path)))
+    clock = [0.0]
+    live = Live(clock=lambda: clock[0])
+    monkeypatch.setattr(server, "_ui", SimpleNamespace(live=live, publish=lambda sid, event: None))
+    sid = store.new_session(load_question("url-shortener")).id
+    turn = {"session_id": sid, "role": "candidate", "text": "Sketching.", "is_probe": False}
+
+    def at(t, conn=None, speaking=None, scene=None):
+        clock[0] = t
+        if speaking is not None:
+            live.activity(sid, conn, speaking)
+        if scene is not None:
+            assert live.scene(sid, conn, scene)
+        return anyio.run(live.tick)
+
+    check_in = [(sid, {"type": "check_in", "text": turntaking.CHECK_IN})]
+    old, new = object(), object()
+    live.join(sid, old)
+    for t in range(12):
+        at(t, old, speaking=False)
+    live.join(sid, new)  # the old tab's silence says nothing about the new one
+    live.leave(sid, old)
+    assert at(12, new, scene=_box("a", "API")) == []
+    for t in range(13, 25):  # the new tab's first report, at 13, starts its quiet clock
+        assert at(t, new, speaking=False) == []
+    assert at(24.5, new, scene=_box("a", "API", x=10)) == []
+    assert at(25, new, speaking=False) == check_in
+
+    # Handed to the next committed turn, once.
+    assert anyio.run(lambda: server.record_turn(**turn))["check_in"] == turntaking.CHECK_IN
+    assert "check_in" not in anyio.run(lambda: server.record_turn(**turn))
+
+    # A check-in queued just after a turn commits belongs to the next turn, not that one.
+    at(30, new, speaking=True)
+    for t in range(31, 43):
+        at(t, new, speaking=False)
+    at(42.5, new, scene=_box("a", "API", x=20))
+    real = server._turn_recorded
+
+    def late(session_id, role, text):
+        real(session_id, role, text)
+        assert store.load(session_id).turns[-1].text == text  # committed
+        with ThreadPoolExecutor(1) as pool:  # the timer pass runs on the listener's loop, not this one
+            assert pool.submit(at, 43, new, False).result() == check_in
+
+    monkeypatch.setattr(server, "_turn_recorded", late)
+    assert "check_in" not in anyio.run(lambda: server.record_turn(**turn))
+    monkeypatch.setattr(server, "_turn_recorded", real)
+    assert anyio.run(lambda: server.record_turn(**turn))["check_in"] == turntaking.CHECK_IN
+
+    # A timer pass that fires while a turn is being written waits for the commit, so its check-in is queued
+    # after the turn and goes to the next one: never queued before the commit and then handed a turn late.
+    at(50, new, speaking=True)
+    for t in range(51, 62):
+        at(t, new, speaking=False)
+    at(61.5, new, scene=_box("a", "API", x=30))
+    write = store._write
+    with ThreadPoolExecutor(1) as pool:
+        ticked = []
+
+        def writing(session, publish):
+            assert live.lock.locked()  # held through the write, so the pass below cannot queue until take()
+            ticked.append(pool.submit(lambda: (at(63, new, False), len(store.load(sid).turns))))
+            write(session, publish)
+
+        monkeypatch.setattr(store, "_write", writing)
+        assert "check_in" not in anyio.run(lambda: server.record_turn(**turn))
+        monkeypatch.setattr(store, "_write", write)
+        assert ticked[0].result() == (check_in, len(store.load(sid).turns))  # queued once the turn was saved
+    assert anyio.run(lambda: server.record_turn(**turn))["check_in"] == turntaking.CHECK_IN
+
+    # Queued before a turn whose write fails, the check-in stays pending for the retry.
+    at(70, new, speaking=True)
+    for t in range(71, 82):
+        at(t, new, speaking=False)
+    at(81.5, new, scene=_box("a", "API", x=40))
+    assert at(83, new, speaking=False) == check_in
+
+    def failing(session, publish):
+        raise store.SessionError("disk full")
+
+    monkeypatch.setattr(store, "_write", failing)
+    with pytest.raises(store.SessionError):
+        anyio.run(lambda: server.record_turn(**turn))
+    monkeypatch.setattr(store, "_write", write)
+    assert anyio.run(lambda: server.record_turn(**turn))["check_in"] == turntaking.CHECK_IN
+    assert "check_in" not in anyio.run(lambda: server.record_turn(**turn))
+
+
+def test_an_empty_board_freezes_as_no_diagram(tmp_path, monkeypatch):
+    """A fresh tab's empty scene, or a board cleared before the end, grades as no diagram at all."""
+    from types import SimpleNamespace
+
+    from mock_interview_mcp import server
+    from mock_interview_mcp import session as store
+    from mock_interview_mcp.ui.ws import Live
+
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(content_root(tmp_path)))
+    live = Live(clock=lambda: 0.0)
+    monkeypatch.setattr(server, "_ui", SimpleNamespace(live=live, publish=lambda sid, event: None))
+    question = load_question("url-shortener")
+    browser = object()
+    for scenes in ([[]], [_box("a", "API"), []], [_box("a", "API"), [{**_box("a", "API")[0], "isDeleted": True}]]):
+        sid = store.new_session(question).id
+        live.join(sid, browser)
+        for scene in scenes:
+            assert live.scene(sid, browser, scene)
+        result = anyio.run(server.end_interview, sid)
+        assert store.load(sid).diagram is None
+        assert "drew no diagram" in result["judge_prompts"]["D3"]

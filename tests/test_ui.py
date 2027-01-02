@@ -21,6 +21,7 @@ S2 = "url-shortener-20270102T000001Z"
 def ui(tmp_path, monkeypatch):
     (tmp_path / "index.html").write_text("<!doctype html><title>call</title>")
     monkeypatch.setattr(ui_app, "STATIC", tmp_path)
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(tmp_path))  # scenes for these ids find no session here
     local = LocalUI()
     local.start()
     yield local
@@ -165,15 +166,19 @@ def test_bootstrap_cookie_and_replay(ui):
         ui.publish(S1, {"type": "speaking", "state": "stop"})
         assert recv(conn) == {"type": "speaking", "state": "stop"}
         ui.publish(S2, {"type": "ended"})  # another interview's event is not delivered
+        ui.publish(S1, {"type": "check_in", "text": "How is it going?"})
+        assert recv(conn) == {"type": "check_in", "text": "How is it going?"}
         ui.publish(S1, {"type": "ended"})
         assert recv(conn) == {"type": "ended"}
-    with ws(ui, S1, cookie) as conn:
+    with ws(ui, S1, cookie) as conn:  # a check-in is of its moment: it is not replayed
         assert [recv(conn), recv(conn)] == [{"type": "speaking", "state": "stop"}, {"type": "ended"}]
 
     with pytest.raises(ValueError):
         ui.open_session("../etc")
     with pytest.raises(ValueError):
         ui.publish(S1, {"type": "scene", "elements": []})
+    with pytest.raises(ValueError):
+        ui.publish(S1, {"type": "check_in", "text": 1})
 
     # Credentials live only in memory: a restarted listener knows none of them.
     ui.close()
@@ -201,6 +206,7 @@ def test_bootstrap_cookie_and_replay(ui):
         '{"type": "candidate_activity", "speaking": 1}',
         '{"type": "speaking", "state": "start"}',
         '{"type": "ended"}',
+        '{"type": "check_in", "text": "hi"}',
         b"\x00binary",
         json.dumps({"type": "scene", "elements": [{"text": "x" * MAX_FRAME}]}),
     ],
@@ -372,8 +378,9 @@ def chrome():
     pytest.skip("a Chrome or Chromium binary is needed for the browser check")
 
 
-def test_presence_without_microphone(tmp_path):
+def test_presence_without_microphone(tmp_path, monkeypatch):
     """Real browser, microphone prompt denied, every non-loopback host unresolvable."""
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(tmp_path))  # the page's scenes find no session here
     ui = LocalUI()
     ui.start()
     try:
@@ -640,8 +647,9 @@ OPEN_MERMAID = r"""(async () => {
 })()"""
 
 
-def test_board_tools_link_nowhere_off_origin(tmp_path):
+def test_board_tools_link_nowhere_off_origin(tmp_path, monkeypatch):
     """Real browser: the built-in Mermaid tool keeps its local editor, and its docs links no longer navigate."""
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(tmp_path))  # the page's scenes find no session here
     ui = LocalUI()
     ui.start()
     browser = None
@@ -662,3 +670,94 @@ def test_board_tools_link_nowhere_off_origin(tmp_path):
     assert found["editor"], found  # the local Mermaid editor is still there
     assert found["docs"] == ["Flowchart", "Sequence", "Class"], found  # the links' text stays, as plain text
     assert found["offOrigin"] == [], found
+
+
+def test_check_in_and_lint_reach_cli_without_voice(tmp_path, monkeypatch):
+    """No VoiceMode: the listener's timers decide the check-in, the browser gets it as text, and the CLI gets it,
+    with lint questions it has not had, from its next committed record_turn. A superseded tab feeds nothing, and
+    end_interview freezes the board and stops the timers."""
+    import functools
+
+    from mock_interview_mcp import server, turntaking
+    from mock_interview_mcp.diagram import lint, normalise
+    from mock_interview_mcp.session import load
+
+    root = content_root(tmp_path)
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(root))
+    monkeypatch.setattr(turntaking, "QUIET_S", 0.5)  # 12 s of quiet, scaled down; the 3 s windows stay as they are
+    monkeypatch.setattr(server, "_open_browser", lambda url: None)
+    local = LocalUI()
+    local.start()
+    monkeypatch.setattr(server, "_ui", local)
+
+    def call(tool, **kw):
+        return anyio.run(functools.partial(getattr(server, tool), **kw))
+
+    def saved(revision):
+        graph = root / "sessions" / sid / "graph.json"
+        deadline = time.monotonic() + 5
+        while not (graph.exists() and json.loads(graph.read_text())["revision"] == revision):
+            assert time.monotonic() < deadline, f"revision {revision} never saved"
+            time.sleep(0.05)
+
+    api = [{"id": "a", "type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 60},
+           {"id": "a-t", "type": "text", "text": "API", "containerId": "a"}]
+    blank = {"id": "u", "type": "rectangle", "x": 300, "y": 0, "width": 100, "height": 60}
+    board = [*api, blank]
+    loose = {"id": "r", "type": "arrow", "x": 100, "y": 30, "points": [[0, 0], [150, 0]],
+             "startBinding": {"elementId": "a"}, "endBinding": None, "endArrowhead": "arrow"}
+    db = [{"id": "d", "type": "rectangle", "x": 0, "y": 200, "width": 100, "height": 60},
+          {"id": "d-t", "type": "text", "text": "DB", "containerId": "d"}]
+    board2 = [*board, loose, *db]
+    quiet = json.dumps({"type": "candidate_activity", "speaking": False})
+    try:
+        sid = call("start_interview", question_id="url-shortener")["session_id"]
+        cookie = bootstrap(local, sid)
+        turn = {"session_id": sid, "role": "candidate", "text": "Let me sketch it.", "is_probe": False}
+        with ws(local, sid, cookie) as old, ws(local, sid, cookie) as conn:
+            # The older tab is superseded by the newer one: its mic reports and scenes are dropped.
+            old.send(quiet)
+            old.send(json.dumps({"type": "scene", "elements": [*api, {**blank, "x": 900}]}))
+            old.send("not json")
+            assert closed_code(old) == 1007  # frames are handled in order, so both came before this
+            time.sleep(1)  # past the debounce: an accepted scene would be saved by now
+            assert not (root / "sessions" / sid).exists()
+
+            # Quiet while sketching: the browser is asked, as text.
+            conn.send(quiet)
+            conn.send(json.dumps({"type": "scene", "elements": board}))
+            assert recv(conn) == {"type": "check_in", "text": turntaking.CHECK_IN}
+            saved(1)
+
+            # A refused turn hands over nothing; the next committed turn gets the check-in and the lint, once.
+            with pytest.raises(Exception, match="bogus"):
+                call("record_turn", **turn, covered_items=["bogus"])
+            got = call("record_turn", **turn)
+            assert got["check_in"] == turntaking.CHECK_IN
+            assert got["diagram_questions"] == lint(board) == ["What is the unlabeled rectangle?"]
+            assert recv(conn) == STOP
+            again = call("record_turn", **turn)
+            assert "check_in" not in again and "diagram_questions" not in again
+            assert recv(conn) == STOP
+
+            # New lint only: the question already asked is not repeated.
+            conn.send(json.dumps({"type": "scene", "elements": board2}))
+            saved(2)
+            fresh = call("record_turn", **turn)["diagram_questions"]
+            assert fresh == sorted(set(lint(board2)) - set(lint(board))) and fresh
+            assert recv(conn) == STOP
+
+            # The end freezes what was drawn and stops the timers: speech rearms the policy, yet nothing more comes.
+            call("end_interview", session_id=sid)
+            assert [recv(conn), recv(conn)] == [STOP, {"type": "ended"}]
+            frozen = load(sid).diagram
+            assert frozen == normalise(board2).mermaid()
+            for frame in ({"type": "candidate_activity", "speaking": True}, json.loads(quiet),
+                          {"type": "scene", "elements": api}):
+                conn.send(json.dumps(frame))
+            with pytest.raises(TimeoutError):
+                conn.recv(timeout=1.5)
+            assert load(sid).diagram == frozen
+            assert json.loads((root / "sessions" / sid / "graph.json").read_text())["revision"] == 2
+    finally:
+        local.close()

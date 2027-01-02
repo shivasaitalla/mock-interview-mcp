@@ -26,11 +26,14 @@ ol.transcript li { margin: .5rem 0; white-space: pre-wrap; }
 """
 
 
+def _quote(s: EvidenceSpan) -> str:
+    if s.source == "diagram":  # a line of the frozen board: no turn to link to, so plain text
+        return f'<blockquote><span class="tag">diagram</span>{escape(s.quote)}</blockquote>'
+    return f'<blockquote><a href="#turn-{s.turn_index}">turn {s.turn_index}</a>: {escape(s.quote)}</blockquote>'
+
+
 def _quotes(spans: list[EvidenceSpan]) -> str:
-    return "".join(
-        f'<blockquote><a href="#turn-{s.turn_index}">turn {s.turn_index}</a>: {escape(s.quote)}</blockquote>'
-        for s in spans
-    )
+    return "".join(_quote(s) for s in spans)
 
 
 def render(session: Session, question: Question) -> str:
@@ -73,7 +76,7 @@ def render(session: Session, question: Question) -> str:
                 out.append(f'<li class="not-addressed">{label} <em>not addressed</em></li>')
                 continue
             verdict = "correct" if it.correct else "incorrect"
-            how = "volunteered" if it.volunteered else "extracted by a probe"
+            how = {True: "volunteered", False: "extracted by a probe", None: "from the diagram"}[it.volunteered]
             alt = f"<br>Alternative scored equally: {e(it.alternative_considered)}" if it.alternative_considered else ""
             note = f"<br>{e(it.rationale)}" if it.rationale else ""
             out.append(f"<li>{label} <strong>{verdict}</strong>, {how}{alt}{note}{_quotes(it.evidence)}</li>")
@@ -102,7 +105,7 @@ def publish(path: Path, text: str) -> None:
             os.fsync(f.fileno())
         os.replace(tmp, path)
     except OSError as e:
-        raise SessionError(f"cannot write scorecard {path.name}: {e}") from e
+        raise SessionError(f"cannot write {path.name}: {e}") from e
     finally:
         if tmp:
             with contextlib.suppress(OSError):

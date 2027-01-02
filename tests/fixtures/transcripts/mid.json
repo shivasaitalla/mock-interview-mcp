@@ -292,6 +292,30 @@
           "correct": null,
           "alternative_considered": null,
           "rationale": "No candidate turn addresses this item."
+        },
+        {
+          "item_id": "diagram_items.1",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No diagram was drawn in this interview."
+        },
+        {
+          "item_id": "diagram_items.2",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No diagram was drawn in this interview."
+        },
+        {
+          "item_id": "diagram_items.3",
+          "status": "not_addressed",
+          "evidence": [],
+          "correct": null,
+          "alternative_considered": null,
+          "rationale": "No diagram was drawn in this interview."
         }
       ]
     },

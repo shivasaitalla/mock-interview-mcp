@@ -67,6 +67,7 @@ async function load({ audioError = null, samples = 0.01 } = {}) {
     scene: null,
     debounced: null,
     interval: null,
+    now: 0, // the page's performance.now(), moved by the harness
   };
   Object.assign(globalThis, {
     window: globalThis,
@@ -100,6 +101,7 @@ async function load({ audioError = null, samples = 0.01 } = {}) {
     setInterval: (fn) => ((page.interval = fn), 2),
     clearInterval: () => (page.interval = null),
   });
+  Object.defineProperty(globalThis, "performance", { configurable: true, value: { now: () => page.now } });
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } },
@@ -167,6 +169,68 @@ const checks = {
     assert.equal(page.level(), "0.020");
     page.interval();
     assert.equal(page.level(), "0.036");
+  },
+
+  async "an unchanged speaking flag is repeated at least once a second"() {
+    await load({ samples: 0 }); // a silent mic: the flag never changes
+    page.socket.open();
+    const reports = [];
+    for (page.now = 0; page.now <= 3000; page.now += 50) {
+      const before = page.socket.sent.length;
+      page.interval();
+      for (const f of page.socket.sent.slice(before)) if (f.type === "candidate_activity") reports.push(page.now);
+    }
+    assert.ok(reports.length >= 3, `only ${reports.length} reports in 3 s`);
+    reports.push(3000);
+    for (let i = 1; i < reports.length; i++) assert.ok(reports[i] - reports[i - 1] <= 1000, `no report from ${reports[i - 1]} to ${reports[i]} ms`);
+  },
+
+  async "unavailable input sends no mic reports, so the server reads the mic as unknown"() {
+    await load({ samples: 0 });
+    page.socket.open();
+    page.interval();
+    const before = page.socket.sent.length;
+    for (const [key, stale] of [["muted", true], ["readyState", "ended"]]) {
+      const fresh = page.track[key];
+      page.track[key] = stale;
+      for (let t = 0; t < 12000; t += 50) {
+        page.now += 50;
+        page.interval();
+      }
+      assert.equal(page.level(), "0");
+      page.track[key] = fresh;
+    }
+    document.hidden = true;
+    for (let t = 0; t < 3000; t += 50) (page.now += 50), page.interval();
+    assert.deepEqual(page.socket.sent.slice(before), []);
+    document.hidden = false;
+    page.now += 50;
+    page.interval(); // sampling resumes: reports resume
+    assert.deepEqual(page.socket.sent.slice(before), [{ type: "candidate_activity", speaking: false }]);
+  },
+
+  async "a fresh page shares no empty board, but a cleared drawing is shared"() {
+    await load();
+    page.socket.open();
+    edit([]); // a reload or a second tab: the stored drawing must not be wiped by an untouched board
+    assert.deepEqual(page.socket.scenes(), []);
+    const rect = [{ id: "r", version: 1, type: "rectangle" }];
+    edit(rect);
+    edit([]); // cleared on purpose
+    assert.deepEqual(page.socket.scenes(), [rect, []]);
+  },
+
+  async "clearing a first drawing too large to share drops its size warning, and only the size warning"() {
+    await load();
+    page.socket.open();
+    edit([{ id: "t", version: 1, text: "x".repeat(MAX_FRAME) }]);
+    assert.equal(page.status.textContent, TOO_LARGE);
+    edit([]); // nothing was ever shared, so the empty board is still not sent
+    assert.deepEqual(page.socket.scenes(), []);
+    assert.equal(page.status.textContent, "");
+    page.status.textContent = "Some call status.";
+    edit([]);
+    assert.equal(page.status.textContent, "Some call status.");
   },
 
   async "a failed audio setup releases the microphone"() {

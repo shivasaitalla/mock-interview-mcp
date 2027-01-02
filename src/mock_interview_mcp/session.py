@@ -45,6 +45,8 @@ class Session(BaseModel):
     turns: list[Turn] = []
     # Absent from CR1 files, which load with no scores.
     scores: dict[Dimension, DimensionScore] = {}
+    # The board's Mermaid, frozen by the first end_interview; None when nothing was drawn. D3 is graded on it alone.
+    diagram: str | None = None
 
 
 def _now() -> datetime:
@@ -105,14 +107,27 @@ def record_score(session_id: str, dimension: Dimension, verdict: DimensionScore,
     with edit_session(session_id) as session:
         if session.ended_at is None:
             raise SessionError(f"session {session_id} has not ended; call end_interview before scoring")
-        checked = validate_score(session, verdict)
         prior = session.scores.get(dimension)
+        try:
+            checked = validate_score(session, verdict)
+        except ScoreError:
+            if prior is None or not _legacy_retry(session, verdict, prior):
+                raise
+            return prior  # An equal retry of a verdict stored before the answer key gained items.
         if prior is not None and _canonical(prior) == _canonical(checked):
             return prior  # An equal retry, in any item order, keeps the stored verdict and file.
         if prior is not None and not replace:
             raise SessionError(f"{dimension} already has a different verdict; pass replace=true to overwrite it")
         session.scores[dimension] = checked
     return checked
+
+
+def _legacy_retry(session: Session, verdict: DimensionScore, prior: DimensionScore) -> bool:
+    """Whether verdict repeats prior when checked against the items prior was graded on."""
+    try:
+        return _canonical(prior) == _canonical(validate_score(session, verdict, {i.item_id for i in prior.items}))
+    except ScoreError:
+        return False
 
 
 def _canonical(score: DimensionScore) -> dict:
