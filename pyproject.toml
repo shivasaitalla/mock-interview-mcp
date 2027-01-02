@@ -9,6 +9,9 @@ dependencies = [
     "pyyaml>=6",
 ]
 
+[project.optional-dependencies]
+ui = ["starlette>=0.40", "uvicorn>=0.35", "websockets>=13"]
+
 [project.scripts]
 mock-interview-mcp = "mock_interview_mcp.server:main"
 
@@ -16,8 +19,15 @@ mock-interview-mcp = "mock_interview_mcp.server:main"
 dev = ["pytest>=8"]
 
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=62.3"]  # ** globs in package-data
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+# The call view and its vendored board. The vendoring script and its npm pins stay in the repository.
+mock_interview_mcp = ["ui/static/**/*"]
+
+[tool.setuptools.exclude-package-data]
+mock_interview_mcp = ["ui/static/vendor/vendor.mjs", "ui/static/vendor/package.json", "ui/static/vendor/package-lock.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

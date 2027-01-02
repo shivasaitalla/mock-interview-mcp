@@ -1,0 +1,9 @@
+# Third-party browser assets, committed as upstream or vendor.mjs produced them: keep their bytes exact
+# (no line-ending conversion), show a stub instead of their contents in diffs, and leave them out of
+# language stats.
+src/mock_interview_mcp/ui/static/vendor/** -text -diff linguist-vendored
+
+# The hand-written files in that tree stay ordinary, reviewable text.
+src/mock_interview_mcp/ui/static/vendor/vendor.mjs !text !diff -linguist-vendored
+src/mock_interview_mcp/ui/static/vendor/package.json !text !diff -linguist-vendored
+src/mock_interview_mcp/ui/static/vendor/UPSTREAM-LICENSES.txt !text !diff -linguist-vendored

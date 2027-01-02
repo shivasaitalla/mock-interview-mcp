@@ -1,0 +1,80 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.call {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid #dee2e6;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.orb {
+  --level: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #a5d8ff, #1971c2);
+  transition: transform 80ms linear;
+}
+
+/* The candidate's orb follows the local microphone level. */
+#candidate .orb {
+  background: radial-gradient(circle at 35% 35%, #b2f2bb, #2f9e44);
+  transform: scale(calc(1 + var(--level) * 0.8));
+}
+
+/* The interviewer is synthetic: the orb pulses while the server says it is speaking. */
+[data-interviewer="speaking"] #interviewer .orb {
+  animation: pulse 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  from { transform: scale(1); box-shadow: 0 0 0 0 rgb(25 113 194 / 0.5); }
+  to { transform: scale(1.35); box-shadow: 0 0 0 0.6rem rgb(25 113 194 / 0); }
+}
+
+.mic::before { color: #868e96; font-size: 0.85em; }
+[data-mic="asking"] .mic::before { content: "· asking for microphone"; }
+[data-mic="live"] .mic::before { content: "· mic on"; }
+[data-mic="denied"] .mic::before { content: "· mic blocked — the interview works without it"; }
+[data-mic="unavailable"] .mic::before { content: "· no microphone — the interview works without it"; }
+[data-mic="denied"] #candidate .orb,
+[data-mic="unavailable"] #candidate .orb,
+[data-mic="off"] #candidate .orb { filter: grayscale(1); opacity: 0.5; }
+
+.status {
+  margin: 0 0 0 auto;
+  color: #495057;
+}
+
+[data-call="ended"] .call,
+[data-call="lost"] .call { background: #fff9db; }
+
+#board {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Links out to excalidraw.com services and docs; the CSP blocks their requests, this hides the links. */
+.library-menu-browse-button,
+.help-icon,
+.HelpDialog__header {
+  display: none !important;
+}

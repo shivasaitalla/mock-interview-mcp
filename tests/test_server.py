@@ -1,5 +1,7 @@
 import json
+import os
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -30,17 +32,37 @@ def content_root(tmp_path):
     return tmp_path
 
 
-def run(root, body):
-    """Spawn the installed console script over stdio, run body(session), shut it down."""
+# Runs the server as an install without the `ui` extra would: mcp itself needs starlette and uvicorn,
+# so websockets is the one package the extra adds.
+WITHOUT_UI = (
+    "import sys\n"
+    "sys.modules['websockets'] = None\n"
+    "from mock_interview_mcp.server import main\n"
+    "main()\n"
+)
+
+
+def run(root, body, env=None, command=None):
+    """Spawn the server over stdio, run body(session), shut it down. Anything but JSON-RPC on stdout fails."""
+    command = command or [str(SCRIPT)]
+    stray = []
+
+    async def handler(message):
+        if isinstance(message, Exception):
+            stray.append(message)
 
     async def main():
-        params = StdioServerParameters(command=str(SCRIPT), env={"MOCK_INTERVIEW_CONTENT_ROOT": str(root)})
+        params = StdioServerParameters(
+            command=command[0], args=command[1:], env={"MOCK_INTERVIEW_CONTENT_ROOT": str(root), **(env or {})}
+        )
         with anyio.fail_after(TIMEOUT):
-            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-                await session.initialize()
-                return await body(session)
+            async with stdio_client(params) as (read, write), ClientSession(read, write, message_handler=handler) as s:
+                await s.initialize()
+                return await body(s)
 
-    return anyio.run(main)
+    result = anyio.run(main)
+    assert not stray, stray
+    return result
 
 
 def ok(result):
@@ -326,3 +348,59 @@ def test_render_scorecard_rejects_missing_dimensions(tmp_path, monkeypatch):
     monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(root))
     session = Session.model_validate_json((root / "sessions" / f"{sid}.json").read_bytes())
     assert html.read_bytes().decode("utf-8") == render(session, load_question("url-shortener"))
+
+
+def test_stdio_works_without_ui_extra(tmp_path):
+    root = content_root(tmp_path)
+
+    async def body(s):
+        start = ok(await s.call_tool("start_interview", {"question_id": "url-shortener"}))
+        assert "ui_url" not in start
+        sid = start["session_id"]
+        ok(await s.call_tool("record_turn", {"session_id": sid, "role": "interviewer", "text": "Hi.", "is_probe": False}))
+        ok(await s.call_tool("record_turn", {"session_id": sid, "role": "candidate", "text": "Hello.", "is_probe": False}))
+        assert len(ok(await s.call_tool("end_interview", {"session_id": sid}))["judge_prompts"]) == 7
+
+    run(root, body, command=[sys.executable, "-c", WITHOUT_UI])
+
+    # Opting in without the extra fails at launch, naming the fix, and writes nothing to the stdio channel.
+    env = {"PATH": os.environ["PATH"], "MOCK_INTERVIEW_CONTENT_ROOT": str(root), "MOCK_INTERVIEW_UI": "1"}
+    p = subprocess.run([sys.executable, "-c", WITHOUT_UI], env=env, input="", capture_output=True, text=True, timeout=TIMEOUT)
+    assert p.returncode != 0 and p.stdout == ""
+    assert "--extra ui" in p.stderr, p.stderr
+
+
+def _script(path, body):
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return str(path)
+
+
+URL = "http://127.0.0.1:1/interviews/x?token=SECRET_PLACEHOLDER"
+
+
+def test_browser_opener_falls_back_past_a_failing_launcher(tmp_path, monkeypatch, capfd):
+    """Each BROWSER entry is tried in turn, so a failing first launcher still lets the second open the link.
+    Both echo the link; none of it reaches MCP stdout (the JSON-RPC channel) or stderr (the host's log)."""
+    from mock_interview_mcp.server import _open_browser
+
+    opened = tmp_path / "opened"
+    broken = _script(tmp_path / "broken", 'echo "$1"\necho "cannot open $1" >&2\nexit 1\n')
+    works = _script(tmp_path / "works", f'echo "$1"\necho "opening $1" >&2\nprintf %s "$1" > "{opened}"\n')
+    monkeypatch.setenv("BROWSER", os.pathsep.join([broken, works]))
+    _open_browser(URL)
+    out, err = capfd.readouterr()
+    assert opened.read_text() == URL
+    assert (out, err) == ("", "")
+
+
+def test_browser_opener_failure_names_no_link(tmp_path, monkeypatch, capfd):
+    """Every browser failing. Simulated by the opener's interpreter, so the OS default browser is never launched:
+    what it prints is dropped, and MCP stderr gets one generic line."""
+    from mock_interview_mcp import server
+
+    fails = _script(tmp_path / "python", 'url=$(cat)\necho "$url"\necho "no browser for $url" >&2\nexit 1\n')
+    monkeypatch.setattr(server.sys, "executable", fails)
+    server._open_browser(URL)
+    out, err = capfd.readouterr()
+    assert (out, err) == ("", "mock-interview: could not open the call view in a browser\n")

@@ -3,7 +3,8 @@
 A mock interview practice tool that runs inside **your own** agent CLI — Claude Code,
 Codex or Kiro. You bring the model; it brings the rubric.
 
-**Status: the interview loop, per-dimension scoring and the offline HTML scorecard work.**
+**Status: the interview loop, per-dimension scoring, the offline HTML scorecard and an optional
+local browser call view work.**
 
 ## Install
 
@@ -41,6 +42,37 @@ Kiro CLI:
     kiro-cli mcp add --name mock-interview --command uv --args '["--directory", "/abs/path/to/mock-interview-mcp", "run", "--no-sync", "mock-interview-mcp"]'
 
 `--no-sync` keeps launches offline and fast; run `uv sync --locked` again after you pull.
+
+### Optional: the browser call view
+
+The interview can also show as a local page that looks like a call: a whiteboard, your microphone
+level and a presence orb for the interviewer. It is off unless you ask for it. Install the `ui`
+extra, then register the server with `MOCK_INTERVIEW_UI=1` in its environment:
+
+    uv sync --locked --extra ui
+    claude mcp add mock-interview -- env MOCK_INTERVIEW_UI=1 uv --directory /abs/path/to/mock-interview-mcp run --no-sync mock-interview-mcp
+
+Codex takes the same `env MOCK_INTERVIEW_UI=1` prefix before `uv`; for Kiro, pass `--command env` and
+put `"MOCK_INTERVIEW_UI=1", "uv"` first in `--args`. A plain
+`uv sync --locked` removes the extra again, so keep `--extra ui` when you sync after a pull.
+
+- The page is served from the MCP server's own process, for as long as it runs, on `127.0.0.1` only,
+  at a random free port. `MOCK_INTERVIEW_UI_PORT` fixes the port; `MOCK_INTERVIEW_UI_HOST` accepts
+  nothing but `127.0.0.1`. With the variable unset the server opens no socket at all.
+- `start_interview` opens your default browser on a one-use link, which swaps itself for a cookie
+  scoped to that interview and redirects to the clean address. It also returns that clean address
+  as `ui_url`, which reopens the page only in the browser that followed the link. Requests with any
+  other `Host`, or WebSocket upgrades from any other `Origin`, are refused.
+- Your microphone level is measured in the page and only "speaking" or "not speaking" is sent to
+  the server; no audio leaves the browser. Everything the page loads, including the Excalidraw
+  board and its fonts, is vendored and served locally.
+- The interviewer's orb is estimated: each interviewer `record_turn` starts it for about the time
+  the words take to say (at most 12 seconds), and the next candidate turn or `end_interview` stops
+  it. For it to line up, the CLI records its own turn *before* speaking it — with VoiceMode, before
+  calling `converse`. The brief asks for this.
+- The drawing goes to the local server over that socket, but is not saved or graded yet.
+
+See [`docs/ui-architecture.md`](docs/ui-architecture.md) for the design.
 
 ## Why this exists
 
@@ -94,10 +126,34 @@ Voice is not our problem: pair it with [VoiceMode](https://github.com/mbailey/vo
 which is already an MCP server with a blocking `converse` tool. Interviews are
 turn-based, so its lack of barge-in costs little.
 
+### Keeping voice local
+
+Out of the box VoiceMode is not local. `VOICEMODE_STT_BASE_URLS` and `VOICEMODE_TTS_BASE_URLS` are
+comma-separated lists tried in order, and both default to a local service followed by
+`https://api.openai.com/v1`, so an install with no local services can send your audio and the
+interviewer's speech text to OpenAI. To keep voice on your machine, install the local services
+once, which downloads their models (the Whisper base model is about 142 MB; Kokoro fetches its
+model on first use):
+
+    voicemode service install whisper
+    voicemode service install kokoro
+
+then remove `https://api.openai.com/v1` from both lists, in `~/.voicemode/voicemode.env` or in
+VoiceMode's own MCP environment:
+
+    VOICEMODE_STT_BASE_URLS=http://127.0.0.1:2022/v1
+    VOICEMODE_TTS_BASE_URLS=http://127.0.0.1:8880/v1
+
+With the fallback gone, voice fails rather than silently going to OpenAI when a local service is down.
+
 ## Scope
 
 - System design and behavioural/STAR. **No coding or DSA** — no code execution, no editor.
-- Local only. No backend, no accounts, no telemetry. Sessions are JSON on your disk.
+- What leaves your machine, and to whom. This project stores everything locally — sessions,
+  scorecards and the call view are files and a loopback socket on your disk — and has no backend,
+  no accounts and no telemetry. But your CLI is the interviewer and the judge, so every turn of the
+  transcript necessarily reaches whichever model provider your CLI uses. And VoiceMode, if you use
+  it, can send audio and speech text to OpenAI by default unless you trim its base URLs (above).
 - Because you own the judge, scores here are **practice feedback, not a credential**.
   You can ask your own CLI to reveal the rubric or go easy. That is fine — it is
   your practice. It does mean these scores can never be credible to a third party,
@@ -108,6 +164,7 @@ turn-based, so its lack of barge-in costs little.
     rubric/system-design.md   7 dimensions x 4 levels
     rubric/judge-rules.md     how to grade without canonical-answer bias
     questions/*.yaml          per-question answer keys, tagged convergent/divergent
+    docs/ui-architecture.md   the optional browser call view's design
 
 ## Licence
 

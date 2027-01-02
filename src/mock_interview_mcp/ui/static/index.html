@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-+ZmNf/6xrzAUcPxlkMFSJaBTWSZjVTBViaMM5U6SVr8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Mock interview</title>
+<link rel="stylesheet" href="/static/vendor/excalidraw/index.css">
+<link rel="stylesheet" href="/static/interview.css">
+<script type="importmap">
+{
+  "imports": {
+    "@excalidraw/excalidraw": "/static/vendor/excalidraw/index.js",
+    "@braintree/sanitize-url": "/static/vendor/deps/braintree__sanitize-url.js",
+    "@excalidraw/laser-pointer": "/static/vendor/deps/excalidraw__laser-pointer.js",
+    "@excalidraw/mermaid-to-excalidraw": "/static/vendor/deps/excalidraw__mermaid-to-excalidraw.js",
+    "@radix-ui/react-popover": "/static/vendor/deps/radix-ui__react-popover.js",
+    "@radix-ui/react-tabs": "/static/vendor/deps/radix-ui__react-tabs.js",
+    "browser-fs-access": "/static/vendor/deps/browser-fs-access.js",
+    "canvas-roundrect-polyfill": "/static/vendor/deps/canvas-roundrect-polyfill.js",
+    "clsx": "/static/vendor/deps/clsx.js",
+    "es6-promise-pool": "/static/vendor/deps/es6-promise-pool.js",
+    "fractional-indexing": "/static/vendor/deps/fractional-indexing.js",
+    "fuzzy": "/static/vendor/deps/fuzzy.js",
+    "image-blob-reduce": "/static/vendor/deps/image-blob-reduce.js",
+    "jotai": "/static/vendor/deps/jotai.js",
+    "jotai-scope": "/static/vendor/deps/jotai-scope.js",
+    "lodash.debounce": "/static/vendor/deps/lodash.debounce.js",
+    "lodash.throttle": "/static/vendor/deps/lodash.throttle.js",
+    "nanoid": "/static/vendor/deps/nanoid.js",
+    "open-color": "/static/vendor/deps/open-color.js",
+    "pako": "/static/vendor/deps/pako.js",
+    "perfect-freehand": "/static/vendor/deps/perfect-freehand.js",
+    "pica": "/static/vendor/deps/pica.js",
+    "png-chunk-text": "/static/vendor/deps/png-chunk-text.js",
+    "png-chunks-encode": "/static/vendor/deps/png-chunks-encode.js",
+    "png-chunks-extract": "/static/vendor/deps/png-chunks-extract.js",
+    "points-on-curve": "/static/vendor/deps/points-on-curve.js",
+    "react": "/static/vendor/deps/react.js",
+    "react-dom": "/static/vendor/deps/react-dom.js",
+    "react-dom/client": "/static/vendor/deps/react-dom__client.js",
+    "react/jsx-runtime": "/static/vendor/deps/react__jsx-runtime.js",
+    "roughjs/bin/generator": "/static/vendor/deps/roughjs__bin__generator.js",
+    "roughjs/bin/math": "/static/vendor/deps/roughjs__bin__math.js",
+    "roughjs/bin/rough": "/static/vendor/deps/roughjs__bin__rough.js",
+    "tunnel-rat": "/static/vendor/deps/tunnel-rat.js"
+  }
+}
+</script>
+<script type="module" src="/static/interview.js"></script>
+</head>
+<body data-call="connecting" data-interviewer="idle" data-mic="off" data-board="loading">
+<header class="call">
+  <figure id="interviewer" class="tile"><div class="orb"></div><figcaption>Interviewer</figcaption></figure>
+  <figure id="candidate" class="tile"><div class="orb"></div><figcaption>You <span class="mic"></span></figcaption></figure>
+  <p class="status" role="status"></p>
+</header>
+<main id="board"></main>
+</body>
+</html>
