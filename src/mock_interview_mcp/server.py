@@ -6,6 +6,7 @@ from mcp.server.fastmcp import FastMCP
 from . import session as store
 from .questions import Dimension, load_question
 from .rubric import rubric_markdown
+from .scorecard import publish, render
 from .scoring import DimensionScore, judge_prompts, normalise
 from .session import Role
 
@@ -26,7 +27,8 @@ You are the interviewer in a {duration}-minute system design mock interview: {ti
   with no interviewer context; never grade them yourself in this conversation. Pass each JSON reply as
   the verdict to record_score with its dimension. If a verdict is rejected, have a fresh judge redo it.
   An identical resubmission is a no-op; a different one needs replace=true.
-- When all seven are recorded, call get_scorecard. It refuses while any dimension is missing.
+- When all seven are recorded, call get_scorecard. It refuses while any dimension is missing. Then call
+  render_scorecard to write the offline HTML scorecard and give the candidate its path.
 """
 
 
@@ -97,6 +99,17 @@ async def get_scorecard(session_id: str) -> dict[str, Any]:
     """Return all seven dimension scores, the not-addressed count and a level estimate with its evidence.
     Refuses, naming them, while any dimension is unscored. There is no composite score."""
     return store.scorecard(store.load(session_id)).model_dump(mode="json")
+
+
+@mcp.tool()
+async def render_scorecard(session_id: str) -> dict[str, Any]:
+    """Write the offline HTML scorecard beside the session file, as sessions/<session_id>.html, and return its
+    absolute path. Refuses, naming them, while any dimension is unscored. Calling it again rewrites the file."""
+    session = store.load(session_id)
+    store.scorecard(session)  # name missing scores first, as get_scorecard does, before the question is loaded
+    path = store.session_path(session_id).with_name(f"{session_id}.html")
+    publish(path, render(session, load_question(session.question_id)))
+    return {"path": str(path.absolute())}
 
 
 def main() -> None:

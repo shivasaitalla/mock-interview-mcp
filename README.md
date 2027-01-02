@@ -3,7 +3,7 @@
 A mock interview practice tool that runs inside **your own** agent CLI — Claude Code,
 Codex or Kiro. You bring the model; it brings the rubric.
 
-**Status: the interview loop and per-dimension scoring work.** The HTML scorecard comes later.
+**Status: the interview loop, per-dimension scoring and the offline HTML scorecard work.**
 
 ## Install
 
@@ -52,7 +52,7 @@ So: the rubric is a file in this repo. You can read it, disagree with it, and ed
 
 ## How it works
 
-One MCP server, five tools, loaded into whichever CLI you already use:
+One MCP server, six tools, loaded into whichever CLI you already use:
 
 | Tool | Does |
 |---|---|
@@ -61,6 +61,7 @@ One MCP server, five tools, loaded into whichever CLI you already use:
 | `end_interview` | Ends the session and returns the raw transcript, uncovered items, session file path, the length-normalised transcript and seven judge prompts |
 | `record_score` | Checks one dimension's judge verdict against the transcript and answer key, and stores it |
 | `get_scorecard` | Returns the seven dimension scores and a level estimate with its evidence; refuses while any dimension is missing |
+| `render_scorecard` | Writes the scorecard as one offline HTML file beside the session and returns its path; refuses while any dimension is missing |
 
 The brief tells your CLI to disclose the question's `interviewer_facts` (scale numbers and the
 like) only when the candidate asks, as a real interviewer would. Coverage is optional: `record_turn` takes
@@ -81,6 +82,13 @@ answer-key items do not match the dimension. Resending an identical verdict is a
 an already scored dimension is refused unless it sets `replace: true`. `get_scorecard` names any dimension
 still missing. It gives each dimension's level, the count of items not addressed and a level estimate
 (the lower middle of the assessed levels, with the quotes behind it) — never a composite score.
+
+`render_scorecard` writes the same scorecard to `sessions/<session_id>.html` and returns its absolute path.
+The page is a single UTF-8 file with inline styles and no scripts, and it fetches nothing, so it opens
+offline. It shows every dimension's level or abstention, each answer-key item, the level estimate and
+the whole transcript in order with probe turns marked; every quote links to the turn it came from. The
+candidate's words and the judge's text are escaped, so HTML or a URL in them shows as plain text. Calling
+it again rewrites the file atomically.
 
 Voice is not our problem: pair it with [VoiceMode](https://github.com/mbailey/voicemode),
 which is already an MCP server with a blocking `converse` tool. Interviews are

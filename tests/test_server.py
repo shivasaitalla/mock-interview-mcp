@@ -10,6 +10,7 @@ from mcp.client.stdio import stdio_client
 
 from mock_interview_mcp.questions import load_question
 from mock_interview_mcp.rubric import rubric_markdown
+from mock_interview_mcp.scorecard import render
 from mock_interview_mcp.scoring import judge_prompts, normalise
 from mock_interview_mcp.session import Session
 
@@ -91,7 +92,7 @@ def test_stdio_interview_lifecycle(tmp_path):
     async def first(s):
         tools = (await s.list_tools()).tools
         assert sorted(t.name for t in tools) == [
-            "end_interview", "get_scorecard", "record_score", "record_turn", "start_interview",
+            "end_interview", "get_scorecard", "record_score", "record_turn", "render_scorecard", "start_interview",
         ]
         record = next(t for t in tools if t.name == "record_turn")
         assert "covered_items" not in record.inputSchema.get("required", [])
@@ -108,7 +109,7 @@ def test_stdio_interview_lifecycle(tmp_path):
         assert start["interviewer_facts"]["writes_per_second"] == 100
         assert start["interviewer_facts"]["read_write_ratio"] == "1000:1"
         assert "disclose only when the candidate asks" in start["brief"]
-        for phrase in ("judge_prompts", "fresh subagent", "record_score", "replace", "get_scorecard"):
+        for phrase in ("judge_prompts", "fresh subagent", "record_score", "replace", "get_scorecard", "render_scorecard"):
             assert phrase in start["brief"]
         assert len(start["checklist"]) == 37
         assert set(start["checklist"][0]) == {"id", "item", "level", "kind"}
@@ -282,3 +283,46 @@ def test_stdio_tool_errors_preserve_data(tmp_path):
         assert path.read_bytes() == scored
 
     run(root, body)
+
+
+def test_render_scorecard_rejects_missing_dimensions(tmp_path, monkeypatch):
+    root = content_root(tmp_path)
+    mid = fixture("mid")
+
+    async def body(s):
+        assert "unknown session" in error_text(
+            await s.call_tool("render_scorecard", {"session_id": "url-shortener-20000101T000000Z"})
+        )
+        sid = ok(await s.call_tool("start_interview", {"question_id": "url-shortener"}))["session_id"]
+        await record_turns(s, sid, mid["turns"])
+        ok(await s.call_tool("end_interview", {"session_id": sid}))
+        for v in mid["verdicts"][:6]:
+            ok(await s.call_tool("record_score", {"session_id": sid, "dimension": v["dimension"], "verdict": v}))
+        html = root / "sessions" / f"{sid}.html"
+        assert "missing scores for D7" in error_text(await s.call_tool("render_scorecard", {"session_id": sid}))
+        assert not html.exists()
+        yaml = root / "questions" / "url-shortener.yaml"
+        yaml.rename(yaml.with_suffix(".bak"))  # missing scores are reported before the question is needed
+        assert "missing scores for D7" in error_text(await s.call_tool("render_scorecard", {"session_id": sid}))
+        yaml.with_suffix(".bak").rename(yaml)
+
+        last = mid["verdicts"][6]
+        ok(await s.call_tool("record_score", {"session_id": sid, "dimension": "D7", "verdict": last}))
+        saved = (root / "sessions" / f"{sid}.json").read_bytes()
+        html.mkdir()  # An I/O failure is reported, and leaves the session and no temp file behind.
+        assert "cannot write scorecard" in error_text(await s.call_tool("render_scorecard", {"session_id": sid}))
+        html.rmdir()
+        first = ok(await s.call_tool("render_scorecard", {"session_id": sid}))
+        second = ok(await s.call_tool("render_scorecard", {"session_id": sid}))  # rewrites in place
+        assert (root / "sessions" / f"{sid}.json").read_bytes() == saved
+        return sid, first, second
+
+    sid, first, second = run(root, body)
+    html = root / "sessions" / f"{sid}.html"
+    assert first == second == {"path": str(html)}
+    assert Path(first["path"]).is_absolute()
+    assert sorted(p.name for p in html.parent.iterdir()) == sorted([f"{sid}.json", f"{sid}.html", f".{sid}.lock"])
+    assert_no_composite(first)
+    monkeypatch.setenv("MOCK_INTERVIEW_CONTENT_ROOT", str(root))
+    session = Session.model_validate_json((root / "sessions" / f"{sid}.json").read_bytes())
+    assert html.read_bytes().decode("utf-8") == render(session, load_question("url-shortener"))
